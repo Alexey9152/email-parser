@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import time
 from io import BytesIO
 
 from email_parser.config import Settings
 from email_parser.exporter import save_results_xlsx
-from email_parser.mailer import save_sent_log
+from email_parser.mailer import load_sent_log, save_sent_log
 from email_parser.mailer_state import load_state, sent_log_path
 from email_parser.models import (
     SOURCE_FB_PAGE,
@@ -67,6 +68,7 @@ def _base_config(report: str = "ui-test/final_contacts.xlsx") -> dict:
         "smtp_starttls": False,
         "remember_password": True,
         "daily_limit": 5,
+        "delay": 0,
         "resume": "",
         "attach_resume": False,
     }
@@ -244,3 +246,85 @@ def test_invalid_from_email_is_rejected_on_save(tmp_path):
         json={**_base_config(), "from_email": "not-an-email"},
     )
     assert response.status_code == 400
+
+
+def _wait_for_batch(client, timeout: float = 5.0) -> dict:
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        data = client.get("/api/send/send-batch/status").get_json()
+        if data.get("state") != "running":
+            return data
+        time.sleep(0.01)
+    raise AssertionError("batch send did not finish in time")
+
+
+class _BatchSmtp:
+    def __init__(self):
+        self.messages = []
+
+    def send_message(self, message):
+        self.messages.append(message)
+        return {}
+
+    def quit(self):
+        pass
+
+
+def test_batch_send_is_confirmed_personalized_and_logged(tmp_path, monkeypatch):
+    settings, app = _app(tmp_path)
+    report = tmp_path / "ui-test" / "final_contacts.xlsx"
+    save_results_xlsx(
+        report,
+        [
+            ContactResult(
+                title="Coastal Salt",
+                facebook_url="https://www.facebook.com/CoastalSaltOC",
+                emails=["manager@coastalsaltoc.com"],
+                email_sources={"manager@coastalsaltoc.com": SOURCE_FB_PAGE},
+                status=STATUS_FB,
+            ),
+            ContactResult(
+                title="Blue Fin",
+                facebook_url="https://www.facebook.com/BlueFin",
+                emails=["hello@bluefin.example"],
+                email_sources={"hello@bluefin.example": SOURCE_FB_PAGE},
+                status=STATUS_FB,
+            ),
+        ],
+    )
+    client = app.test_client()
+    client.post("/api/send/settings", json=_base_config())
+
+    smtp = _BatchSmtp()
+    monkeypatch.setattr("email_parser.mailer.open_smtp", lambda _settings: smtp)
+
+    emails = ["manager@coastalsaltoc.com", "hello@bluefin.example"]
+    refused = client.post(
+        "/api/send/send-batch",
+        json={**_base_config(), "emails": emails},
+    )
+    assert refused.status_code == 400
+    assert smtp.messages == []
+
+    accepted = client.post(
+        "/api/send/send-batch",
+        json={**_base_config(), "emails": emails, "confirm": True},
+    )
+    assert accepted.status_code == 200, accepted.get_json()
+    assert accepted.get_json()["job"]["total"] == 2
+
+    data = _wait_for_batch(client)
+    assert data["state"] == "done"
+    assert len(data["results"]["sent"]) == 2
+    assert data["results"]["failed"] == []
+    assert data["sent_today"] == 2
+    assert [message["To"] for message in smtp.messages] == emails
+    assert [message["Subject"] for message in smtp.messages] == [
+        "Work & Travel application — Coastal Salt",
+        "Work & Travel application — Blue Fin",
+    ]
+    assert load_sent_log(sent_log_path(settings)).keys() >= set(emails)
+
+    listing = client.get("/api/send/recipients").get_json()
+    assert listing["sent_today"] == 2
+    assert all(item["sent"] for item in listing["recipients"])

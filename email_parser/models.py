@@ -236,6 +236,109 @@ def rank_emails(
     return [email for _index, email in indexed]
 
 
+HIGH_TIP_CATEGORIES = {
+    "restaurant", "fine dining restaurant", "seafood restaurant", "steak house",
+    "steakhouse", "american restaurant", "italian restaurant", "sushi restaurant",
+    "cocktail bar", "bar", "wine bar", "brewpub", "gastropub", "resort", "hotel",
+    "bar & grill", "grill", "lounge",
+}
+MID_TIP_CATEGORIES = {
+    "cafe", "coffee shop", "bakery", "breakfast restaurant", "brunch restaurant",
+    "pizza restaurant", "mexican restaurant", "diner", "pub", "bistro",
+}
+LOW_TIP_CATEGORIES = {
+    "fast food restaurant", "fast food", "ice cream shop", "takeout restaurant",
+    "food court", "convenience store", "grocery store", "food truck", "juice shop",
+    "dessert shop", "donut shop", "sandwich shop",
+}
+
+
+def compute_tip_potential(
+    *,
+    category: str = "",
+    rating: float | None = None,
+    reviews: int | None = None,
+    price: str = "",
+    chain: str = "",
+) -> tuple[int, str, str]:
+    """Heuristic 0-100 score for expected tips/earnings potential.
+
+    This is intentionally simple and transparent: it uses public signals already
+    collected by the parser (category, price, rating, reviews, chain). It should
+    be treated as a prioritization hint, not ground truth.
+    """
+    score = 35
+    reasons: list[str] = []
+    cat = (category or "").strip().lower()
+    price_norm = (price or "").strip()
+
+    if any(k in cat for k in HIGH_TIP_CATEGORIES):
+        score += 18
+        reasons.append("категория обычно с чаевыми")
+    elif any(k in cat for k in LOW_TIP_CATEGORIES):
+        score -= 15
+        reasons.append("fast-food/вынос обычно ниже чаевые")
+    elif any(k in cat for k in MID_TIP_CATEGORIES):
+        score += 6
+        reasons.append("категория со средними чаевыми")
+    elif cat:
+        reasons.append("категория нейтральная")
+
+    price_bonus = {"$": -2, "$$": 8, "$$$": 16, "$$$$": 20}.get(price_norm)
+    if price_bonus is not None:
+        score += price_bonus
+        reasons.append(f"цены {price_norm}")
+    else:
+        reasons.append("цены неизвестны")
+
+    if isinstance(reviews, int):
+        if reviews >= 1000:
+            score += 14
+            reasons.append("очень много отзывов")
+        elif reviews >= 300:
+            score += 10
+            reasons.append("много отзывов")
+        elif reviews >= 100:
+            score += 6
+            reasons.append("есть поток клиентов")
+        elif reviews >= 30:
+            score += 2
+            reasons.append("немного отзывов")
+        else:
+            score -= 4
+            reasons.append("мало отзывов")
+    else:
+        reasons.append("отзывы неизвестны")
+
+    if isinstance(rating, (int, float)):
+        if rating >= 4.4:
+            score += 8
+            reasons.append("высокий рейтинг")
+        elif rating >= 4.0:
+            score += 4
+            reasons.append("хороший рейтинг")
+        elif rating >= 3.5:
+            score += 0
+        else:
+            score -= 6
+            reasons.append("низкий рейтинг")
+
+    if (chain or "").strip():
+        score -= 8
+        reasons.append("сеть: стандартизированнее, но сложнее попасть/меньше гибкости")
+
+    score = max(0, min(100, int(round(score))))
+    if score >= 70:
+        label = "Высокий"
+    elif score >= 50:
+        label = "Средний"
+    else:
+        label = "Низкий"
+    # Keep reason short for Excel/UI.
+    reason = "; ".join(reasons[:5])
+    return score, label, reason
+
+
 @dataclass(slots=True)
 class Restaurant:
     """A venue row coming out of Google Maps."""
@@ -295,6 +398,10 @@ class ContactResult:
     # Set when an existing report is loaded again; keeps the address the user
     # already chose in Excel instead of silently re-ranking it.
     primary_email_override: str = ""
+    # Heuristic 0-100 score: higher means better expected tipping potential.
+    tip_potential: int = 0
+    tip_label: str = ""
+    tip_reason: str = ""
 
     @property
     def ranked_emails(self) -> list[str]:
@@ -329,6 +436,15 @@ class ContactResult:
         if source == SOURCE_SEARCH:
             return self.google_maps_url or self.website or self.facebook_url
         return ""
+
+    def refresh_tip_potential(self) -> None:
+        self.tip_potential, self.tip_label, self.tip_reason = compute_tip_potential(
+            category=self.category,
+            rating=self.rating,
+            reviews=self.reviews,
+            price=self.price,
+            chain=self.chain,
+        )
 
     def to_dict(self) -> dict[str, Any]:
         data = asdict(self)

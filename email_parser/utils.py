@@ -95,29 +95,70 @@ def ensure_parent(path: str | Path) -> Path:
 # ------------------------------------------------------------------- geography
 @dataclass(frozen=True, slots=True)
 class Area:
-    """Rectangular search area in WGS84 degrees."""
+    """Search area in WGS84 degrees.
+
+    Supports both a rectangle (bbox) and an arbitrary polygon drawn on the map.
+    For a polygon, ``south/west/north/east`` describe the bounding box, while
+    ``points`` contains the actual polygon vertices as ``(lat, lng)`` pairs.
+    """
 
     south: float
     west: float
     north: float
     east: float
     label: str = ""
+    points: tuple[tuple[float, float], ...] = ()
 
     def __post_init__(self) -> None:
-        if not (-90 <= self.south < self.north <= 90):
-            raise ValueError("bbox latitudes must satisfy -90 <= south < north <= 90")
-        if not (-180 <= self.west < self.east <= 180):
-            raise ValueError("bbox longitudes must satisfy -180 <= west < east <= 180")
+        if not (-90 <= self.south <= self.north <= 90):
+            raise ValueError("area latitudes must satisfy -90 <= south <= north <= 90")
+        if not (-180 <= self.west <= self.east <= 180):
+            raise ValueError("area longitudes must satisfy -180 <= west <= east <= 180")
+        if self.points and len(self.points) < 3:
+            raise ValueError("polygon area must have at least 3 points")
+
+    @property
+    def is_polygon(self) -> bool:
+        return len(self.points) >= 3
 
     @property
     def center(self) -> tuple[float, float]:
+        if self.is_polygon:
+            # Centroid of polygon vertices; good enough for map/search centering.
+            lat = sum(p[0] for p in self.points) / len(self.points)
+            lng = sum(p[1] for p in self.points) / len(self.points)
+            return lat, lng
         return (self.south + self.north) / 2, (self.west + self.east) / 2
 
     def contains(self, latitude: float, longitude: float) -> bool:
-        return self.south <= latitude <= self.north and self.west <= longitude <= self.east
+        if not (self.south <= latitude <= self.north and self.west <= longitude <= self.east):
+            return False
+        if not self.is_polygon:
+            return True
+        # Ray casting point-in-polygon. Points are (lat, lng).
+        inside = False
+        pts = self.points
+        j = len(pts) - 1
+        y = latitude
+        x = longitude
+        for i in range(len(pts)):
+            yi, xi = pts[i]
+            yj, xj = pts[j]
+            intersects = ((yi > y) != (yj > y)) and (
+                x < (xj - xi) * (y - yi) / ((yj - yi) or 1e-12) + xi
+            )
+            if intersects:
+                inside = not inside
+            j = i
+        return inside
 
     def polygon(self) -> list[list[float]]:
         """Closed GeoJSON ring in [longitude, latitude] order (Apify requirement)."""
+        if self.is_polygon:
+            ring = [[lng, lat] for lat, lng in self.points]
+            if ring[0] != ring[-1]:
+                ring.append(ring[0])
+            return ring
         return [
             [self.west, self.south],
             [self.east, self.south],
@@ -130,6 +171,8 @@ class Area:
         return {"type": "Polygon", "coordinates": [self.polygon()]}
 
     def as_text(self) -> str:
+        if self.is_polygon:
+            return f"polygon({len(self.points)} pts, bbox {self.south:.6f},{self.west:.6f},{self.north:.6f},{self.east:.6f})"
         return f"{self.south:.6f},{self.west:.6f},{self.north:.6f},{self.east:.6f}"
 
     def approximate_radius_km(self) -> float:
@@ -153,6 +196,70 @@ def parse_bbox(value: str) -> Area | None:
     except ValueError as exc:
         raise ValueError(f"bbox is not numeric: {value!r}") from exc
     return Area(south=south, west=west, north=north, east=east)
+
+
+def parse_area(value: str | dict | list | None) -> Area | None:
+    """Parse area from bbox string, polygon dict, or points list.
+
+    Supported formats:
+    - ``"south,west,north,east"`` (legacy bbox)
+    - ``{"points": [[lat,lng], ...], "label": "..."}``
+    - ``[[lat,lng], ...]``
+    """
+    if value is None or value == "":
+        return None
+    if isinstance(value, str):
+        text = value.strip()
+        if not text:
+            return None
+        if text.startswith("{") or text.startswith("["):
+            import json
+
+            try:
+                value = json.loads(text)
+            except json.JSONDecodeError:
+                return parse_bbox(text)
+        else:
+            return parse_bbox(text)
+
+    label = ""
+    points_raw = value
+    if isinstance(value, dict):
+        label = str(value.get("label") or "")
+        points_raw = value.get("points") or value.get("polygon") or value.get("coordinates")
+        if isinstance(points_raw, dict):
+            # GeoJSON Polygon {"type":"Polygon","coordinates":[[ [lng,lat], ... ]]}
+            coords = points_raw.get("coordinates")
+            points_raw = coords[0] if isinstance(coords, list) and coords else coords
+
+    if not isinstance(points_raw, list):
+        return None
+    points: list[tuple[float, float]] = []
+    for item in points_raw:
+        if not isinstance(item, (list, tuple)) or len(item) < 2:
+            continue
+        a, b = float(item[0]), float(item[1])
+        # Accept [lat,lng] (UI) and [lng,lat] (GeoJSON-ish) heuristically.
+        if abs(a) <= 90 and abs(b) <= 180 and not (abs(a) > 90):
+            lat, lng = a, b
+        elif abs(a) <= 180 and abs(b) <= 90:
+            lat, lng = b, a
+        else:
+            continue
+        points.append((lat, lng))
+    if len(points) < 3:
+        raise ValueError("polygon area must have at least 3 points")
+
+    lats = [p[0] for p in points]
+    lngs = [p[1] for p in points]
+    return Area(
+        south=min(lats),
+        west=min(lngs),
+        north=max(lats),
+        east=max(lngs),
+        label=label,
+        points=tuple(points),
+    )
 
 
 _COORD_PATTERNS = (

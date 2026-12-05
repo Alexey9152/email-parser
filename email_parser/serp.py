@@ -265,8 +265,11 @@ class DDGSBackend:
 
     name = "ddgs"
 
-    def __init__(self, timeout: float = 12.0):
+    def __init__(self, timeout: float = 12.0, backend: str = "auto"):
         self.timeout = max(5.0, float(timeout))
+        self.backend = (backend or "auto").strip() or "auto"
+        if self.backend != "auto":
+            self.name = f"ddgs-{self.backend.replace(',', '+')}"
 
     def search(self, query: str, num: int = 20) -> list[SearchHit]:
         try:
@@ -278,11 +281,13 @@ class DDGSBackend:
 
         try:
             with DDGS(timeout=max(5, int(self.timeout))) as ddgs:
-                rows = ddgs.text(
-                    query,
-                    region="us-en",
-                    max_results=max(10, min(30, num)),
-                )
+                kwargs = {
+                    "region": "us-en",
+                    "max_results": max(10, min(30, num)),
+                }
+                if self.backend and self.backend != "auto":
+                    kwargs["backend"] = self.backend
+                rows = ddgs.text(query, **kwargs)
         except Exception as exc:  # noqa: BLE001 - normalize the package's errors
             message = str(exc)
             lowered = message.lower()
@@ -295,8 +300,8 @@ class DDGSBackend:
                     "blocked", "too many", "timed out", "timeout",
                 )
             ):
-                raise BackendBlocked(f"ddgs: {message[:160]}") from exc
-            log.debug("ddgs failed for %r: %s", query, exc)
+                raise BackendBlocked(f"{self.name}: {message[:160]}") from exc
+            log.debug("%s failed for %r: %s", self.name, query, exc)
             return []
 
         return self._to_hits(rows, num)
@@ -463,13 +468,20 @@ def build_web_search(settings, http: HttpClient) -> WebSearch:
     name so a forgotten Apify token can never silently spend money again.
     """
     preference = (settings.search_backend or "auto").lower()
+    if preference == "jahoo":
+        preference = "yahoo"
     ordered: list[SearchBackend] = []
     ddgs_timeout = min(max(5.0, settings.search_timeout), 20.0)
 
     def free_backends() -> list[SearchBackend]:
-        # DDGS is the primary free engine; the HTML endpoint is a second chance
-        # if the package is missing or every one of its providers is blocked.
-        return [DDGSBackend(timeout=ddgs_timeout), DuckDuckGoBackend(http)]
+        # DDGS is the primary free engine; Yahoo is added as a separate pass
+        # because some venue queries return nothing from the default DDGS mix.
+        # The HTML endpoint is a last free fallback when DDGS providers are blocked.
+        return [
+            DDGSBackend(timeout=ddgs_timeout),
+            DDGSBackend(timeout=ddgs_timeout, backend="yahoo"),
+            DuckDuckGoBackend(http),
+        ]
 
     if preference in {"none", "off", "disabled"}:
         return WebSearch([], delay=settings.search_delay, cooldown=settings.search_cooldown)
@@ -496,6 +508,9 @@ def build_web_search(settings, http: HttpClient) -> WebSearch:
             log.warning(
                 "SEARCH_BACKEND=serpapi but SERPAPI_KEY is empty; using free search"
             )
+        ordered.extend(free_backends())
+    elif preference == "yahoo":
+        ordered.append(DDGSBackend(timeout=ddgs_timeout, backend="yahoo"))
         ordered.extend(free_backends())
     elif preference in {"auto", "ddg", "duckduckgo", "ddgs", "free"}:
         ordered.extend(free_backends())

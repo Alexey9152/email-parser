@@ -262,8 +262,8 @@
       <button type="button" id="geocode-btn">Показать город</button>
     </div>
     <div class="legend">
-      <b>Как выбрать область:</b> нажмите «Выделить область», затем протяните мышью
-      прямоугольник на карте. Поиск ограничится этим прямоугольником.
+      <b>Как выбрать область:</b> нажмите «Выделить область», затем кликайте по карте,
+      чтобы поставить точки многоугольника. Двойной клик завершит выделение.
     </div>
     <button type="button" class="toggle-console" id="console-btn">Журнал</button>
     <pre id="console"></pre>
@@ -321,57 +321,89 @@
   });
   refreshCount();
 
-  // ---- area selection ---------------------------------------------------
+  // ---- area selection (polygon) -----------------------------------------
   let drawing = false;
-  let dragStart = null;
-  let rectangle = null;
-  let bbox = '';
+  let polyPoints = [];
+  let polygon = null;
+  let draftLine = null;
+  let areaPayload = null; // {points:[[lat,lng],...]}
   const note = document.getElementById('shape-note');
   const drawBtn = document.getElementById('draw-btn');
+
+  function clearAreaLayers() {
+    if (polygon) { map.removeLayer(polygon); polygon = null; }
+    if (draftLine) { map.removeLayer(draftLine); draftLine = null; }
+    polyPoints = [];
+    areaPayload = null;
+  }
 
   function setDrawing(value) {
     drawing = value;
     drawBtn.classList.toggle('active', value);
-    drawBtn.textContent = value ? '✏️ Тяните мышь по карте…' : '✏️ Выделить область';
+    drawBtn.textContent = value
+      ? '✏️ Кликайте по карте, двойной клик — завершить'
+      : '✏️ Выделить область';
     map.getContainer().style.cursor = value ? 'crosshair' : '';
-    if (value) map.dragging.disable(); else map.dragging.enable();
+    if (value) {
+      map.doubleClickZoom.disable();
+      clearAreaLayers();
+      note.innerHTML = '<b>Режим рисования:</b> кликайте по карте, чтобы добавить точки. Двойной клик завершит многоугольник.';
+    } else {
+      map.doubleClickZoom.enable();
+    }
   }
 
-  function updateBBox() {
-    if (!rectangle) { bbox = ''; note.innerHTML = 'Область не выбрана — поиск по тексту.'; return; }
-    const b = rectangle.getBounds();
-    bbox = [b.getSouth(), b.getWest(), b.getNorth(), b.getEast()]
-      .map((v) => v.toFixed(6)).join(',');
-    note.innerHTML = `<b>Область:</b> ${bbox}<br>south,west,north,east`;
+  function updateAreaNote() {
+    if (!areaPayload || !Array.isArray(areaPayload.points) || areaPayload.points.length < 3) {
+      note.innerHTML = 'Область не выбрана — поиск по тексту.';
+      return;
+    }
+    const pts = areaPayload.points;
+    note.innerHTML = `<b>Многоугольник:</b> ${pts.length} точек<br><span style="color:var(--muted)">Поиск ограничен выделенной областью.</span>`;
   }
 
-  drawBtn.addEventListener('click', () => setDrawing(!drawing));
-
-  map.on('mousedown', (event) => {
-    if (!drawing) return;
-    dragStart = event.latlng;
-    if (rectangle) { map.removeLayer(rectangle); rectangle = null; }
-    rectangle = L.rectangle(L.latLngBounds(dragStart, dragStart), {
+  function finishPolygon() {
+    if (polyPoints.length < 3) {
+      note.innerHTML = '<b>Нужно минимум 3 точки.</b> Продолжайте кликать по карте.';
+      return;
+    }
+    if (draftLine) { map.removeLayer(draftLine); draftLine = null; }
+    if (polygon) map.removeLayer(polygon);
+    polygon = L.polygon(polyPoints, {
       color: '#f08c00', weight: 2, fillOpacity: 0.15
     }).addTo(map);
-  });
-  map.on('mousemove', (event) => {
-    if (!drawing || !dragStart || !rectangle) return;
-    rectangle.setBounds(L.latLngBounds(dragStart, event.latlng));
-  });
-  map.on('mouseup', (event) => {
-    if (!drawing || !dragStart || !rectangle) return;
-    rectangle.setBounds(L.latLngBounds(dragStart, event.latlng));
-    dragStart = null;
+    areaPayload = { points: polyPoints.map(p => [Number(p.lat.toFixed(6)), Number(p.lng.toFixed(6))]) };
     setDrawing(false);
-    updateBBox();
+    updateAreaNote();
+  }
+
+  drawBtn.addEventListener('click', () => {
+    if (drawing) { finishPolygon(); return; }
+    setDrawing(true);
+  });
+
+  map.on('click', (event) => {
+    if (!drawing) return;
+    polyPoints.push(event.latlng);
+    if (draftLine) map.removeLayer(draftLine);
+    draftLine = L.polyline(polyPoints, { color: '#f08c00', weight: 2, dashArray: '4,6' }).addTo(map);
+    if (polyPoints.length >= 3) {
+      note.innerHTML = `<b>Точек:</b> ${polyPoints.length}. Двойной клик или повторное нажатие «Выделить область» завершит фигуру.`;
+    } else {
+      note.innerHTML = `<b>Точек:</b> ${polyPoints.length}. Нужно минимум 3.`;
+    }
+  });
+
+  map.on('dblclick', (event) => {
+    if (!drawing) return;
+    L.DomEvent.stop(event);
+    finishPolygon();
   });
 
   document.getElementById('clear-area').addEventListener('click', () => {
-    if (rectangle) { map.removeLayer(rectangle); rectangle = null; }
-    dragStart = null;
     setDrawing(false);
-    updateBBox();
+    clearAreaLayers();
+    updateAreaNote();
   });
 
   document.getElementById('geocode-btn').addEventListener('click', async () => {
@@ -387,11 +419,19 @@
         map.setView([parseFloat(lat), parseFloat(lon)], 13);
         if (boundingbox && boundingbox.length === 4) {
           const [south, north, west, east] = boundingbox.map(Number);
-          if (rectangle) map.removeLayer(rectangle);
-          rectangle = L.rectangle(L.latLngBounds([south, west], [north, east]), {
+          setDrawing(false);
+          clearAreaLayers();
+          polyPoints = [
+            L.latLng(south, west),
+            L.latLng(south, east),
+            L.latLng(north, east),
+            L.latLng(north, west),
+          ];
+          polygon = L.polygon(polyPoints, {
             color: '#f08c00', weight: 2, fillOpacity: 0.12, dashArray: '5,5'
           }).addTo(map);
-          updateBBox();
+          areaPayload = { points: polyPoints.map(p => [Number(p.lat.toFixed(6)), Number(p.lng.toFixed(6))]), label: query };
+          updateAreaNote();
         }
       }
     } catch (error) {
@@ -470,7 +510,7 @@
     const categories = boxes().filter((b) => b.checked).map((b) => b.value);
     const payload = {
       location: document.getElementById('location').value.trim(),
-      bbox: bbox,
+      area: areaPayload,
       categories,
       limit: Number(document.getElementById('limit').value || 100),
       provider: document.getElementById('provider').value,
@@ -482,11 +522,11 @@
       search_limit: Number(document.getElementById('search-limit').value || 0),
       facebook_limit: Number(document.getElementById('fb-limit').value || 60),
     };
-    if (!payload.location && !payload.bbox) {
+    if (!payload.location && !payload.area) {
       errorBox.textContent = 'Введите город или выделите область на карте.';
       return;
     }
-    if (categories.length && !payload.location && !payload.bbox) {
+    if (categories.length && !payload.location && !payload.area) {
       errorBox.textContent = 'Для категорий нужен город или область.';
       return;
     }

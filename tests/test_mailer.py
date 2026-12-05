@@ -13,7 +13,9 @@ from email_parser.mailer import (
     found_note,
     load_sent_log,
     normalize_statuses,
+    save_sent_log,
     select_recipients,
+    send_batch,
     send_one,
 )
 from email_parser.models import (
@@ -55,9 +57,9 @@ def test_message_mentions_restaurant_email_and_facebook_source():
     assert message["To"] == "manager@coastalsaltoc.com"
     assert message["Subject"] == "Work & Travel application — Coastal Salt"
     assert "team at Coastal Salt" in body
-    assert "manager@coastalsaltoc.com" in body
-    assert "on your Facebook page" in body
-    assert "https://www.facebook.com/CoastalSaltOC" in body
+    assert "I found this e-mail address on your Facebook page." in body
+    assert "manager@coastalsaltoc.com" not in body
+    assert "https://www.facebook.com/CoastalSaltOC" not in body
     assert "Alex Los" in body
     assert "June 28, 2027" in body
     assert "**" not in body
@@ -157,6 +159,107 @@ def test_send_one_updates_sent_log_and_blocks_duplicate(tmp_path, monkeypatch):
     assert len(server.messages) == 1
 
 
+def test_send_batch_personalizes_every_message(tmp_path, monkeypatch):
+    server = _FakeSmtp()
+    monkeypatch.setattr("email_parser.mailer.open_smtp", lambda _settings: server)
+    log_path = tmp_path / "sent_log.json"
+    settings = Settings(
+        mail_from="alex@example.com",
+        smtp_host="smtp.example.com",
+        smtp_user="alex@example.com",
+        smtp_password="secret",
+    )
+    rows = [
+        make_row(title="Coastal Salt", emails=["manager@coastalsaltoc.com"], email_sources={}),
+        make_row(title="Blue Fin", emails=["hello@bluefin.example"], email_sources={}),
+    ]
+    progress = []
+
+    result = send_batch(
+        rows,
+        settings=settings,
+        template="Hello {restaurant},\n\n{found_note}",
+        subject_template="Work & Travel — {restaurant}",
+        resume_path=None,
+        log_path=log_path,
+        daily_limit=10,
+        on_progress=progress.append,
+    )
+
+    assert len(result["sent"]) == 2
+    assert result["failed"] == []
+    assert result["skipped"] == []
+    assert result["sent_today"] == 2
+    assert len(server.messages) == 2
+    assert [message["To"] for message in server.messages] == [
+        "manager@coastalsaltoc.com",
+        "hello@bluefin.example",
+    ]
+    assert [message["Subject"] for message in server.messages] == [
+        "Work & Travel — Coastal Salt",
+        "Work & Travel — Blue Fin",
+    ]
+    bodies = [
+        message.get_body(preferencelist=("plain",)).get_content()
+        for message in server.messages
+    ]
+    assert "Coastal Salt" in bodies[0]
+    assert "Blue Fin" in bodies[1]
+    assert "Blue Fin" not in bodies[0]
+    assert progress and progress[-1]["sent"] == 2
+
+    sent = load_sent_log(log_path)
+    assert set(sent) == {"manager@coastalsaltoc.com", "hello@bluefin.example"}
+    assert all(entry["status"] == "sent" for entry in sent.values())
+
+
+def test_send_batch_skips_sent_duplicates_and_respects_daily_limit(tmp_path, monkeypatch):
+    from datetime import datetime
+
+    log_path = tmp_path / "sent_log.json"
+    save_sent_log(
+        log_path,
+        {
+            "already@example.com": {
+                "sent_at": datetime.now().isoformat(timespec="seconds"),
+                "status": "sent",
+            }
+        },
+    )
+    server = _FakeSmtp()
+    monkeypatch.setattr("email_parser.mailer.open_smtp", lambda _settings: server)
+    settings = Settings(
+        mail_from="alex@example.com",
+        smtp_host="smtp.example.com",
+        smtp_user="alex@example.com",
+        smtp_password="secret",
+    )
+    rows = [
+        make_row(title="Already", emails=["already@example.com"], email_sources={}),
+        make_row(title="First", emails=["first@example.com"], email_sources={}),
+        make_row(title="Second", emails=["second@example.com"], email_sources={}),
+    ]
+
+    result = send_batch(
+        rows,
+        settings=settings,
+        template=DEFAULT_TEMPLATE,
+        subject_template="Work & Travel — {restaurant}",
+        resume_path=None,
+        log_path=log_path,
+        daily_limit=2,
+    )
+
+    assert [item["email"] for item in result["sent"]] == ["first@example.com"]
+    assert [item["email"] for item in result["skipped"]] == [
+        "already@example.com",
+        "second@example.com",
+    ]
+    assert result["skipped"][0]["reason"] == "already_sent"
+    assert result["skipped"][1]["reason"] == "daily_limit"
+    assert len(server.messages) == 1
+
+
 def test_send_one_respects_daily_limit(tmp_path, monkeypatch):
     from email_parser.mailer import save_sent_log
     from datetime import datetime
@@ -219,11 +322,14 @@ def test_osm_source_phrase_and_link():
         google_maps_url="https://www.google.com/maps/search/?api=1&query=Coastal+Salt",
     )
     phrase, link = describe_source(row)
-    assert phrase == "in the public OpenStreetMap listing for your business"
-    assert link.startswith("https://www.google.com/maps/search/")
+    assert phrase == "in a public OpenStreetMap listing for your business"
+    assert link == ""
     note = found_note(row)
-    assert "OpenStreetMap" in note
-    assert "owner@coastalsaltoc.com" in note
+    assert note == (
+        "I found this e-mail address in a public OpenStreetMap listing for your business."
+    )
+    assert "owner@coastalsaltoc.com" not in note
+    assert "https://www.google.com/maps/search/" not in note
 
 
 def test_search_source_phrase_contains_venue_name():
@@ -232,8 +338,10 @@ def test_search_source_phrase_contains_venue_name():
         email_sources={"hello@coastalsaltoc.com": SOURCE_SEARCH},
         status="Found via web search",
     )
-    phrase, _link = describe_source(row)
-    assert "public online listing for Coastal Salt" in phrase
+    phrase, link = describe_source(row)
+    assert phrase == "in a public online listing for your business"
+    assert link == ""
+    assert "hello@coastalsaltoc.com" not in found_note(row)
 
 
 def test_attachment_is_added(tmp_path):
@@ -277,6 +385,40 @@ def test_select_recipients_skips_guessed_duplicates_and_sent():
     assert stats["guessed"] == 1
     assert stats["duplicate"] == 1
     assert stats["already_sent"] == 1
+
+
+def test_select_recipients_filters_by_tip_potential():
+    rows = [
+        make_row(title="High", emails=["high@example.com"], tip_potential=80),
+        make_row(title="Low", emails=["low@example.com"], tip_potential=30),
+    ]
+    selected, stats = select_recipients(rows, min_tip_potential=70)
+    assert [r.primary_email for r in selected] == ["high@example.com"]
+    assert stats["low_tips"] == 1
+
+
+def test_select_recipients_sorts_by_tip_potential_descending():
+    rows = [
+        make_row(title="Low", emails=["low@example.com"], tip_potential=20),
+        make_row(title="Best", emails=["best@example.com"], tip_potential=95),
+        make_row(title="Mid", emails=["mid@example.com"], tip_potential=55),
+    ]
+    selected, _stats = select_recipients(rows, sort_by_tip=True)
+    assert [r.primary_email for r in selected] == [
+        "best@example.com",
+        "mid@example.com",
+        "low@example.com",
+    ]
+
+
+def test_select_recipients_limit_keeps_highest_tips_when_sorted():
+    rows = [
+        make_row(title="Low", emails=["low@example.com"], tip_potential=20),
+        make_row(title="Best", emails=["best@example.com"], tip_potential=95),
+        make_row(title="Mid", emails=["mid@example.com"], tip_potential=55),
+    ]
+    selected, _stats = select_recipients(rows, sort_by_tip=True, limit=1)
+    assert [r.primary_email for r in selected] == ["best@example.com"]
 
 
 def test_status_filter_accepts_russian_labels():

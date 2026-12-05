@@ -63,7 +63,11 @@ def test_auto_search_never_uses_paid_backends_even_with_tokens():
         search_backend="auto",
     )
     engine = build_web_search(settings, http=object())
-    assert [backend.name for backend in engine.backends] == ["ddgs", "duckduckgo"]
+    assert [backend.name for backend in engine.backends] == [
+        "ddgs",
+        "ddgs-yahoo",
+        "duckduckgo",
+    ]
 
 
 def test_paid_search_backend_requires_explicit_selection():
@@ -73,5 +77,12 @@ def test_paid_search_backend_requires_explicit_selection():
     # A free fallback stays available when the paid actor is out of budget.
     assert [backend.name for backend in engine.backends[1:]] == [
         "ddgs",
+        "ddgs-yahoo",
         "duckduckgo",
     ]
+
+
+def test_jahoo_alias_selects_yahoo_backend():
+    settings = Settings(search_backend="jahoo")
+    engine = build_web_search(settings, http=object())
+    assert engine.backends[0].name == "ddgs-yahoo"

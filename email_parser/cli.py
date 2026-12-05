@@ -10,7 +10,7 @@ from pathlib import Path
 from .categories import CATEGORY_GROUPS, FOOD_CATEGORIES, parse_categories
 from .config import PROJECT_ROOT, Settings
 from .pipeline import run
-from .utils import parse_bbox
+from .utils import parse_area, parse_bbox
 
 log = logging.getLogger("email_parser")
 
@@ -105,7 +105,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--search-provider",
-        choices=("auto", "ddgs", "ddg", "apify", "serpapi", "none"),
+        choices=("auto", "ddgs", "ddg", "yahoo", "jahoo", "apify", "serpapi", "none"),
         default=None,
         help=(
             "web search backend (auto = free DDGS + DuckDuckGo; "
@@ -183,7 +183,7 @@ def main(argv: list[str] | None = None) -> int:
                 categories.append(category)
 
     try:
-        area = parse_bbox(args.bbox)
+        area = parse_area(args.bbox)
     except ValueError as exc:
         log.error("%s", exc)
         return 2

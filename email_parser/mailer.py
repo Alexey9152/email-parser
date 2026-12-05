@@ -19,6 +19,7 @@ import re
 import smtplib
 import sys
 import time
+from collections.abc import Callable
 from datetime import date, datetime
 from email.message import EmailMessage
 from email.utils import formataddr, make_msgid
@@ -100,27 +101,22 @@ def describe_source(row: ContactResult) -> tuple[str, str]:
     if source in {SOURCE_SITE, SOURCE_SITE_JS}:
         return "on your website", row.website
     if source == SOURCE_SEARCH:
-        return (
-            f"in a public online listing for {row.title}",
-            row.google_maps_url or row.website or row.facebook_url,
-        )
+        return "in a public online listing for your business", ""
     if source == SOURCE_OSM:
-        return (
-            "in the public OpenStreetMap listing for your business",
-            row.google_maps_url or row.website or row.facebook_url,
-        )
+        return "in a public OpenStreetMap listing for your business", ""
     if source == SOURCE_GUESS:
-        return "as a likely address for your business", row.website
-    return "online", row.website or row.facebook_url or row.google_maps_url
+        return "as a likely address for your business", ""
+    return "online", ""
 
 
 def found_note(row: ContactResult) -> str:
-    phrase, link = describe_source(row)
-    link_text = f" ({link})" if link else ""
-    return (
-        f"I found this e-mail address ({row.primary_email}) {phrase}{link_text}, "
-        "so I hope it reaches the right person."
-    )
+    phrase, _link = describe_source(row)
+    # Keep the opening short and natural; no raw e-mail address or URLs.
+    if phrase == "on your website":
+        return "I found this e-mail address on your website."
+    if phrase == "on your Facebook page":
+        return "I found this e-mail address on your Facebook page."
+    return f"I found this e-mail address {phrase}."
 
 
 def template_values(row: ContactResult) -> dict[str, str]:
@@ -201,6 +197,17 @@ def normalize_sources(raw: str) -> set[str]:
     return sources
 
 
+def sort_by_tip_potential(rows: list[ContactResult]) -> list[ContactResult]:
+    """Order venues with the highest expected tip potential first."""
+    return sorted(
+        rows,
+        key=lambda row: (
+            -int(getattr(row, "tip_potential", 0) or 0),
+            (row.title or "").casefold(),
+        ),
+    )
+
+
 def select_recipients(
     results: list[ContactResult],
     *,
@@ -210,16 +217,23 @@ def select_recipients(
     limit: int = 0,
     statuses: set[str] | None = None,
     sources: set[str] | None = None,
+    min_tip_potential: int = 0,
+    tips_only: bool = False,
+    sort_by_tip: bool = False,
 ) -> tuple[list[ContactResult], dict[str, int]]:
     sent = sent or {}
     selected: list[ContactResult] = []
     seen: set[str] = set()
+    min_tip = max(0, min(100, int(min_tip_potential or 0)))
+    if tips_only and min_tip <= 0:
+        min_tip = 70
     stats = {
         "without_email": 0,
         "guessed": 0,
         "duplicate": 0,
         "already_sent": 0,
         "filtered": 0,
+        "low_tips": 0,
     }
 
     for row in results:
@@ -237,6 +251,10 @@ def select_recipients(
         if sources and source not in sources:
             stats["filtered"] += 1
             continue
+        tip = int(getattr(row, "tip_potential", 0) or 0)
+        if tip < min_tip:
+            stats["low_tips"] += 1
+            continue
         if email in seen:
             stats["duplicate"] += 1
             continue
@@ -245,8 +263,12 @@ def select_recipients(
             continue
         seen.add(email)
         selected.append(row)
-        if limit and len(selected) >= limit:
+        if limit and len(selected) >= limit and not sort_by_tip:
             break
+    if sort_by_tip:
+        selected = sort_by_tip_potential(selected)
+    if limit and len(selected) > limit:
+        selected = selected[:limit]
     return selected, stats
 
 
@@ -646,6 +668,201 @@ def send_one(
     }
 
 
+def send_batch(
+    recipients: list[ContactResult],
+    *,
+    settings: Settings,
+    template: str,
+    subject_template: str,
+    resume_path: Path | None,
+    log_path: Path,
+    daily_limit: int,
+    delay: float = 0.0,
+    on_progress: Callable[[dict], None] | None = None,
+) -> dict:
+    """Send several personalized letters in one SMTP session.
+
+    Every recipient still gets its own message: the venue name, found-note and
+    subject are rendered from that row by :func:`build_message`.  Duplicates and
+    the daily limit are re-checked per recipient, and each success is written to
+    the sent log immediately, so an interrupted batch never loses track of what
+    already left the computer.
+    """
+    limit = max(1, int(daily_limit or 1))
+    sent_log = load_sent_log(log_path)
+    today = sent_today(sent_log)
+    result: dict = {
+        "sent": [],
+        "failed": [],
+        "skipped": [],
+        "sent_today": today,
+        "limit": limit,
+        "total": len(recipients),
+        "error": "",
+    }
+    if not recipients:
+        return result
+
+    pause = max(0.0, float(delay or 0))
+    server: smtplib.SMTP | None = None
+    try:
+        for position, row in enumerate(recipients, start=1):
+            email = row.primary_email.strip().lower()
+            if not email:
+                result["failed"].append(
+                    {"email": "", "title": row.title, "error": "У заведения нет e-mail."}
+                )
+                _batch_progress(on_progress, position, len(recipients), row, result)
+                continue
+
+            previous = sent_log.get(email)
+            if previous and previous.get("status", "sent") == "sent":
+                result["skipped"].append(
+                    {"email": email, "title": row.title, "reason": "already_sent"}
+                )
+                _batch_progress(on_progress, position, len(recipients), row, result)
+                continue
+            if today >= limit:
+                result["skipped"].append(
+                    {"email": email, "title": row.title, "reason": "daily_limit"}
+                )
+                _batch_progress(on_progress, position, len(recipients), row, result)
+                continue
+
+            if server is None:
+                try:
+                    server = open_smtp(settings)
+                except smtplib.SMTPAuthenticationError as exc:
+                    result["error"] = str(exc) or "SMTP отклонил логин или пароль."
+                    result["failed"].append(
+                        {"email": email, "title": row.title, "error": result["error"]}
+                    )
+                    _skip_remaining(
+                        result, recipients[position:], "auth_error"
+                    )
+                    break
+                except (smtplib.SMTPException, OSError) as exc:
+                    result["error"] = f"Ошибка SMTP: {exc}"
+                    result["failed"].append(
+                        {"email": email, "title": row.title, "error": result["error"]}
+                    )
+                    _skip_remaining(result, recipients[position:], "smtp_error")
+                    break
+
+            message = build_message(
+                row,
+                settings=settings,
+                template=template,
+                subject_template=subject_template,
+                resume_path=resume_path,
+            )
+            try:
+                refused = server.send_message(message)
+            except smtplib.SMTPAuthenticationError as exc:
+                result["error"] = str(exc) or "SMTP отклонил логин или пароль."
+                result["failed"].append(
+                    {"email": email, "title": row.title, "error": result["error"]}
+                )
+                _skip_remaining(result, recipients[position:], "auth_error")
+                break
+            except (smtplib.SMTPException, OSError) as exc:
+                result["failed"].append(
+                    {"email": email, "title": row.title, "error": str(exc)}
+                )
+                if isinstance(
+                    exc,
+                    (
+                        smtplib.SMTPServerDisconnected,
+                        smtplib.SMTPConnectError,
+                        ConnectionError,
+                        OSError,
+                    ),
+                ):
+                    _close_quietly(server)
+                    server = None
+                _batch_progress(on_progress, position, len(recipients), row, result)
+            else:
+                if refused:
+                    result["failed"].append(
+                        {
+                            "email": email,
+                            "title": row.title,
+                            "error": "SMTP отказался принять адрес: "
+                            + ", ".join(refused),
+                        }
+                    )
+                    _batch_progress(on_progress, position, len(recipients), row, result)
+                else:
+                    entry = {
+                        "restaurant": row.title,
+                        "subject": str(message["Subject"]),
+                        "source": row.primary_email_source,
+                        "source_url": row.primary_email_source_url,
+                        "sent_at": datetime.now().isoformat(timespec="seconds"),
+                        "message_id": str(message.get("Message-ID", "")),
+                        "status": "sent",
+                    }
+                    sent_log[email] = entry
+                    save_sent_log(log_path, sent_log)
+                    today += 1
+                    result["sent"].append(
+                        {"email": email, "title": row.title, "entry": entry}
+                    )
+                    result["sent_today"] = today
+                    _batch_progress(on_progress, position, len(recipients), row, result)
+
+            if pause > 0 and position < len(recipients):
+                time.sleep(pause)
+    finally:
+        if server is not None:
+            _close_quietly(server)
+
+    result["sent_today"] = today
+    return result
+
+
+def _batch_progress(
+    callback: Callable[[dict], None] | None,
+    position: int,
+    total: int,
+    row: ContactResult,
+    result: dict,
+) -> None:
+    if callback is None:
+        return
+    try:
+        callback(
+            {
+                "index": position,
+                "total": total,
+                "email": row.primary_email.strip().lower(),
+                "title": row.title,
+                "sent": len(result["sent"]),
+                "failed": len(result["failed"]),
+                "skipped": len(result["skipped"]),
+                "sent_today": result["sent_today"],
+                "error": result["error"],
+            }
+        )
+    except Exception:  # pragma: no cover - progress must never break sending
+        log.exception("Batch progress callback failed")
+
+
+def _skip_remaining(result: dict, rows: list[ContactResult], reason: str) -> None:
+    for row in rows:
+        email = row.primary_email.strip().lower()
+        result["skipped"].append(
+            {"email": email, "title": row.title, "reason": reason}
+        )
+
+
+def _close_quietly(server: smtplib.SMTP) -> None:
+    try:
+        server.quit()
+    except Exception:
+        pass
+
+
 # ------------------------------------------------------------------ preview
 def build_preview(
     recipients: list[ContactResult],
@@ -755,6 +972,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--smtp-ssl", action="store_true", help="use implicit TLS (port 465)")
     parser.add_argument("--smtp-no-tls", action="store_true", help="disable STARTTLS")
+    parser.add_argument("--tips-only", action="store_true", help="send only to venues with high tip potential")
+    parser.add_argument("--min-tip-potential", type=int, default=0, help="minimum tip potential score 0-100")
     parser.add_argument("-v", "--verbose", action="count", default=0)
     return parser
 
@@ -831,6 +1050,9 @@ def main(argv: list[str] | None = None) -> int:
         limit=max(0, args.limit),
         statuses=normalize_statuses(args.status),
         sources=normalize_sources(args.source),
+        min_tip_potential=max(0, int(args.min_tip_potential or 0)),
+        tips_only=bool(args.tips_only),
+        sort_by_tip=True,
     )
 
     print(f"Отчёт: {input_path}")
@@ -842,7 +1064,8 @@ def main(argv: list[str] | None = None) -> int:
         f"догадки {skipped['guessed']}, "
         f"дубли {skipped['duplicate']}, "
         f"уже отправлены {skipped['already_sent']}, "
-        f"по фильтру {skipped['filtered']}"
+        f"по фильтру {skipped['filtered']}, "
+        f"низкие чаевые {skipped.get('low_tips', 0)}"
     )
     if not recipients:
         print("Нечего отправлять.")

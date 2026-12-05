@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from email_parser.utils import Area, coords_from_maps_url, parse_bbox
+from email_parser.utils import Area, coords_from_maps_url, parse_area, parse_bbox
 
 
 def test_parse_bbox_order_is_south_west_north_east():
@@ -47,3 +47,15 @@ def test_coords_from_maps_url():
     assert coords_from_maps_url(place) == (38.3365, -75.0849)
     assert coords_from_maps_url("https://www.google.com/maps/@38.3,-75.1,14z") == (38.3, -75.1)
     assert coords_from_maps_url("https://example.com") is None
+
+
+def test_parse_polygon_area():
+    area = parse_area({"points": [[10.0, 20.0], [10.0, 21.0], [11.0, 20.5]]})
+    assert area is not None
+    assert area.is_polygon
+    assert len(area.points) == 3
+    assert area.contains(10.3, 20.5)
+    assert not area.contains(10.8, 20.9)
+    geo = area.geojson()
+    assert geo["type"] == "Polygon"
+    assert geo["coordinates"][0][0] == geo["coordinates"][0][-1]

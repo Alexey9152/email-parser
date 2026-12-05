@@ -66,3 +66,28 @@ def test_contact_result_exposes_primary_source():
     assert row.primary_email_source_url == "https://www.facebook.com/joesdiner"
     assert is_hiring_email(row.primary_email)
     assert not is_hiring_email("info@joesdiner.com")
+
+
+def test_compute_tip_potential_high_vs_low():
+    from email_parser.models import compute_tip_potential
+
+    high, label, reason = compute_tip_potential(
+        category="Seafood restaurant",
+        rating=4.6,
+        reviews=1200,
+        price="$$$",
+        chain="",
+    )
+    low, low_label, low_reason = compute_tip_potential(
+        category="Fast food restaurant",
+        rating=3.8,
+        reviews=40,
+        price="$",
+        chain="McDonald's",
+    )
+    assert high >= 70
+    assert label == "Высокий"
+    assert "отзыв" in reason.lower() or "рейтинг" in reason.lower() or "цен" in reason.lower()
+    assert low < high
+    assert low_label in {"Низкий", "Средний"}
+    assert "чаевые" in low_reason.lower() or "отзыв" in low_reason.lower()

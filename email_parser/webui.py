@@ -29,6 +29,7 @@ from .mailer import (
     load_sent_log,
     open_smtp,
     select_recipients,
+    send_batch,
     send_one,
     sent_today,
 )
@@ -50,7 +51,7 @@ from .mailer_state import (
 from .models import SOURCE_GUESS, SOURCE_LABELS, STATUS_GUESS, ContactResult
 from .pipeline import run
 from .progress import ProgressTracker
-from .utils import parse_bbox
+from .utils import parse_area
 
 log = logging.getLogger(__name__)
 
@@ -97,6 +98,97 @@ class Job:
                 "report_path": report_path,
                 "elapsed": round(time.time() - self.started, 1),
             }
+
+
+class BatchJob:
+    """Snapshot of a background batch send, polled by the /send page."""
+
+    def __init__(self, total: int, limit: int, sent_today: int):
+        self.state = "running"  # running | done | error
+        self.total = total
+        self.limit = limit
+        self.done = 0
+        self.sent = 0
+        self.failed = 0
+        self.skipped = 0
+        self.sent_today = sent_today
+        self.current = ""
+        self.error = ""
+        self.results: dict = {}
+        self.started = time.time()
+        self.finished = 0.0
+        self.lock = threading.Lock()
+
+    def progress(self, info: dict) -> None:
+        with self.lock:
+            self.done = int(info.get("index") or self.done)
+            self.sent = int(info.get("sent") or self.sent)
+            self.failed = int(info.get("failed") or self.failed)
+            self.skipped = int(info.get("skipped") or self.skipped)
+            self.sent_today = int(info.get("sent_today") or self.sent_today)
+            self.current = str(info.get("title") or info.get("email") or "")
+
+    def finish(self, results: dict | None = None, error: str = "") -> None:
+        with self.lock:
+            if results is not None:
+                self.results = results
+                self.sent = len(results.get("sent") or [])
+                self.failed = len(results.get("failed") or [])
+                self.skipped = len(results.get("skipped") or [])
+                self.sent_today = int(results.get("sent_today") or self.sent_today)
+                self.done = self.total
+                self.error = str(results.get("error") or "")
+            if error:
+                self.error = error
+            self.state = "error" if (error or self.error) else "done"
+            self.current = ""
+            self.finished = time.time()
+
+    def snapshot(self) -> dict:
+        with self.lock:
+            return {
+                "state": self.state,
+                "total": self.total,
+                "done": self.done,
+                "sent": self.sent,
+                "failed": self.failed,
+                "skipped": self.skipped,
+                "sent_today": self.sent_today,
+                "limit": self.limit,
+                "current": self.current,
+                "error": self.error,
+                "results": self.results,
+                "elapsed": round((self.finished or time.time()) - self.started, 1),
+            }
+
+
+def _run_batch_job(
+    job: BatchJob,
+    *,
+    settings: Settings,
+    state: dict[str, Any],
+    rows: list[ContactResult],
+    resume: Path | None,
+    delay: float,
+    daily_limit: int,
+    log_path: Path,
+) -> None:
+    try:
+        results = send_batch(
+            rows,
+            settings=settings,
+            template=state["letter"],
+            subject_template=state["subject"],
+            resume_path=resume,
+            log_path=log_path,
+            daily_limit=daily_limit,
+            delay=delay,
+            on_progress=job.progress,
+        )
+        job.finish(results)
+    except Exception as exc:  # noqa: BLE001 - surfaced in the polling UI
+        log.exception("Batch send failed")
+        job.finish(error=str(exc))
 
 
 class _ListHandler(logging.Handler):
@@ -266,6 +358,12 @@ def _recipient_payload(row: ContactResult, sent: dict[str, dict]) -> dict[str, A
         "category": row.category,
         "chain": row.chain,
         "note": row.note,
+        "rating": row.rating,
+        "reviews": row.reviews,
+        "price": row.price,
+        "tip_potential": row.tip_potential,
+        "tip_label": row.tip_label,
+        "tip_reason": row.tip_reason,
         "sent": bool(entry),
         "sent_at": _sent_display(entry),
         "eligible": not bool(entry),
@@ -288,7 +386,12 @@ def _find_recipient(results: list[ContactResult], email: str) -> ContactResult:
 
 
 def _report_payload(
-    settings: Settings, state: dict[str, Any], report_path: Path
+    settings: Settings,
+    state: dict[str, Any],
+    report_path: Path,
+    *,
+    min_tip_potential: int = 0,
+    tips_only: bool = False,
 ) -> dict[str, Any]:
     results = load_contacts(report_path)
     sent = load_sent_log(sent_log_path(settings))
@@ -297,10 +400,22 @@ def _report_payload(
         include_guessed=False,
         include_sent=True,
         sent=sent,
+        sort_by_tip=True,
     )
+    min_tip = max(0, min(100, int(min_tip_potential or 0)))
+    if tips_only and min_tip <= 0:
+        min_tip = 70
+    filtered = []
+    low_tips = 0
+    for row in recipients:
+        tip = int(getattr(row, "tip_potential", 0) or 0)
+        if tip < min_tip:
+            low_tips += 1
+            continue
+        filtered.append(row)
     today = sent_today(sent)
     limit = max(1, int(state.get("daily_limit") or 50))
-    rows = [_recipient_payload(row, sent) for row in recipients]
+    rows = [_recipient_payload(row, sent) for row in filtered]
     return {
         "report": display_path(report_path, settings),
         "report_label": display_path(report_path, settings),
@@ -311,6 +426,8 @@ def _report_payload(
         "sent_today": today,
         "daily_limit": limit,
         "daily_remaining": max(0, limit - today),
+        "min_tip_potential": min_tip,
+        "tips_only": bool(min_tip > 0),
         "stats": {
             "total": len(results),
             "with_email": sum(1 for row in results if row.primary_email),
@@ -320,6 +437,7 @@ def _report_payload(
             "duplicate": skipped["duplicate"],
             "already_sent": sum(1 for item in rows if item["sent"]),
             "chains": sum(1 for item in rows if item["chain"]),
+            "low_tips": low_tips,
         },
         "recipients": rows,
     }
@@ -345,7 +463,9 @@ def create_app(settings: Settings | None = None) -> Flask:
     app.config["JSON_AS_ASCII"] = False
     app.config["MAX_CONTENT_LENGTH"] = 20 * 1024 * 1024
     state: dict[str, Job | None] = {"job": None}
+    batch_state: dict[str, BatchJob | None] = {"job": None}
     lock = threading.Lock()
+    batch_lock = threading.Lock()
     send_lock = threading.Lock()
 
     @app.get("/")
@@ -366,7 +486,7 @@ def create_app(settings: Settings | None = None) -> Flask:
         location = (payload.get("location") or "").strip()
         categories = [str(c).strip() for c in (payload.get("categories") or []) if str(c).strip()]
         try:
-            area = parse_bbox(payload.get("bbox") or "")
+            area = parse_area(payload.get("area") or payload.get("bbox") or "")
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 400
 
@@ -498,8 +618,21 @@ def create_app(settings: Settings | None = None) -> Flask:
         state_data = load_state(settings)
         raw = request.args.get("report") or state_data.get("report") or ""
         try:
+            min_tip = int(request.args.get("min_tip_potential") or 0)
+        except (TypeError, ValueError):
+            min_tip = 0
+        tips_only = str(request.args.get("tips_only") or "").strip().lower() in {
+            "1", "true", "yes", "on",
+        }
+        try:
             report_path = _resolve_report(settings, state_data, raw)
-            data = _report_payload(settings, state_data, report_path)
+            data = _report_payload(
+                settings,
+                state_data,
+                report_path,
+                min_tip_potential=min_tip,
+                tips_only=tips_only,
+            )
         except (OSError, ValueError, RuntimeError) as exc:
             return jsonify({"error": str(exc)}), 400
         return jsonify({"ok": True, **data})
@@ -551,6 +684,9 @@ def create_app(settings: Settings | None = None) -> Flask:
     @app.post("/api/send/test-smtp")
     def test_smtp():
         payload = request.get_json(silent=True) or {}
+        running = batch_state.get("job")
+        if running is not None and running.state == "running":
+            return jsonify({"error": "Сейчас отправляется пачка писем — дождитесь завершения."}), 409
         _state_data, mail_settings, _config = _mail_context(payload, settings)
         if not mail_settings.smtp_host.strip():
             return jsonify({"error": "Укажите SMTP-сервер."}), 400
@@ -588,6 +724,9 @@ def create_app(settings: Settings | None = None) -> Flask:
 
         email = str(payload.get("email") or "").strip()
         state_data, mail_settings, config = _mail_context(payload, settings)
+        running = batch_state.get("job")
+        if running is not None and running.state == "running":
+            return jsonify({"error": "Сейчас отправляется пачка писем — дождитесь завершения."}), 409
         from_email = mail_settings.mail_from or mail_settings.smtp_user
         if not from_email or not EMAIL_RE.match(from_email):
             return jsonify({"error": "Укажите корректный e-mail отправителя."}), 400
@@ -630,6 +769,115 @@ def create_app(settings: Settings | None = None) -> Flask:
                     "entry": result["entry"],
                 }
             )
+
+    @app.post("/api/send/send-batch")
+    def send_batch_confirmed():
+        payload = request.get_json(silent=True) or {}
+        confirmed = payload.get("confirm") is True or str(
+            payload.get("confirm", "")
+        ).strip().lower() == "true"
+        if not confirmed:
+            return (
+                jsonify(
+                    {
+                        "error": "Отправка пачки не подтверждена. Нажмите "
+                        "«Подтвердить и отправить» в окне подтверждения."
+                    }
+                ),
+                400,
+            )
+
+        raw_emails = payload.get("emails")
+        if not isinstance(raw_emails, list):
+            return jsonify({"error": "Передайте список e-mail получателей."}), 400
+        emails: list[str] = []
+        seen: set[str] = set()
+        for raw in raw_emails[:1000]:
+            email = str(raw or "").strip().lower()
+            if not email or email in seen:
+                continue
+            seen.add(email)
+            emails.append(email)
+        if not emails:
+            return jsonify({"error": "Выберите хотя бы одного получателя."}), 400
+
+        state_data, mail_settings, config = _mail_context(payload, settings)
+        from_email = mail_settings.mail_from or mail_settings.smtp_user
+        if not from_email or not EMAIL_RE.match(from_email):
+            return jsonify({"error": "Укажите корректный e-mail отправителя."}), 400
+        if not mail_settings.smtp_host.strip():
+            return jsonify({"error": "Укажите SMTP-сервер и порт."}), 400
+
+        with batch_lock:
+            running = batch_state.get("job")
+            if running is not None and running.state == "running":
+                return (
+                    jsonify(
+                        {
+                            "error": "Пачка уже отправляется. Дождитесь "
+                            "завершения или перезагрузите страницу."
+                        }
+                    ),
+                    409,
+                )
+            if send_lock.locked():
+                return (
+                    jsonify(
+                        {
+                            "error": "Сейчас выполняется одиночная отправка или "
+                            "проверка SMTP. Подождите несколько секунд."
+                        }
+                    ),
+                    409,
+                )
+            try:
+                report_path = _resolve_report(settings, state_data, "")
+                results = load_contacts(report_path)
+                rows: list[ContactResult] = []
+                for email in emails:
+                    rows.append(_find_recipient(results, email))
+                resume = _resume_for_state(settings, state_data)
+            except (FileNotFoundError, ValueError, RuntimeError) as exc:
+                return jsonify({"error": str(exc)}), 400
+
+            daily_limit = max(1, int(state_data.get("daily_limit") or 50))
+            try:
+                delay = max(0.0, min(600.0, float(state_data.get("delay") or 0)))
+            except (TypeError, ValueError):
+                delay = 0.0
+            log_path = sent_log_path(settings)
+            today = sent_today(load_sent_log(log_path))
+            job = BatchJob(len(rows), daily_limit, today)
+            batch_state["job"] = job
+
+        try:
+            save_state(settings, config)
+        except OSError as exc:
+            log.warning("Could not save mailer state before batch: %s", exc)
+
+        thread = threading.Thread(
+            target=_run_batch_job,
+            args=(job,),
+            kwargs={
+                "settings": mail_settings,
+                "state": state_data,
+                "rows": rows,
+                "resume": resume,
+                "delay": delay,
+                "daily_limit": daily_limit,
+                "log_path": log_path,
+            },
+            daemon=True,
+        )
+        thread.start()
+        return jsonify({"ok": True, "job": job.snapshot()})
+
+    @app.get("/api/send/send-batch/status")
+    def send_batch_status():
+        job = batch_state.get("job")
+        if job is None:
+            return jsonify({"ok": True, "state": "idle"})
+        return jsonify({"ok": True, **job.snapshot()})
 
     return app
 

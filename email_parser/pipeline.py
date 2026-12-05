@@ -204,7 +204,7 @@ def filter_restaurants(
 
 # -------------------------------------------------------------- emails stage
 def _empty_result(restaurant: Restaurant) -> ContactResult:
-    return ContactResult(
+    row = ContactResult(
         title=restaurant.title,
         website=restaurant.website,
         phone=restaurant.phone,
@@ -221,6 +221,8 @@ def _empty_result(restaurant: Restaurant) -> ContactResult:
         source_query=restaurant.source_query,
         chain=restaurant.chain,
     )
+    row.refresh_tip_potential()
+    return row
 
 
 def _progress_update(progress: ProgressTracker | None, **values) -> None:

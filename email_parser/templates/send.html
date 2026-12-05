@@ -167,6 +167,41 @@
     border: 1px dashed var(--border); border-radius: 10px; line-height: 1.55;
   }
   .recipient-search { margin-bottom: 8px; }
+  .batch-box {
+    margin-bottom: 9px; padding: 9px; border: 1px solid var(--border);
+    border-radius: 9px; background: var(--panel-2);
+  }
+  .batch-box .hint { margin: 5px 0 0; }
+  .batch-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+  .batch-head b { font-size: 12.5px; }
+  .batch-head span { font-size: 11px; color: var(--muted); }
+  .batch-controls { display: flex; gap: 5px; align-items: center; flex-wrap: wrap; margin-top: 7px; }
+  .batch-controls input[type=number] { width: 74px; padding: 6px 8px; }
+  .batch-controls button.primary { margin-left: auto; padding: 8px 12px; }
+  .batch-progress { margin-top: 9px; }
+  .progress-track {
+    height: 8px; border-radius: 999px; background: #0c141c;
+    border: 1px solid var(--border); overflow: hidden;
+  }
+  .progress-fill {
+    height: 100%; width: 0;
+    background: linear-gradient(90deg, var(--accent-2), var(--accent));
+    transition: width .25s;
+  }
+  .batch-status { font-size: 11.5px; color: var(--muted); margin-top: 5px; line-height: 1.4; }
+  .batch-status.error { color: #ff8787; }
+  .batch-status.ok { color: #8ce99a; }
+  .batch-list {
+    max-height: 260px; overflow-y: auto; display: grid; gap: 5px; margin-top: 10px;
+  }
+  .batch-item {
+    display: flex; justify-content: space-between; gap: 10px; padding: 7px 9px;
+    border-radius: 7px; background: var(--panel-2); border: 1px solid var(--border);
+    font-size: 11.5px;
+  }
+  .batch-item .b-email { color: var(--muted); word-break: break-all; font-size: 11px; margin-top: 2px; }
+  .batch-item .b-tip { color: var(--accent-2); white-space: nowrap; }
+  .batch-summary { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 9px; font-size: 11.5px; }
   .preview-panel { display: flex; flex-direction: column; overflow: hidden; }
   .preview-head { flex: none; }
   .preview-title { font-size: 16px; font-weight: 700; line-height: 1.3; margin-bottom: 3px; }
@@ -256,7 +291,7 @@
 <body>
 <header>
   <h1>email-parser</h1>
-  <span class="sub">Work &amp; Travel · письма с подтверждением каждого получателя</span>
+  <span class="sub">Work &amp; Travel · одиночная отправка и пачки с персонализацией</span>
   <nav>
     <a href="/">Поиск заведений</a>
     <a href="/send" class="active">Письма</a>
@@ -374,8 +409,15 @@
           <label class="field" for="daily-limit">Дневной лимит</label>
           <input id="daily-limit" type="number" min="1" max="1000" value="50">
         </div>
+        <div>
+          <label class="field" for="delay">Пауза между письмами, сек</label>
+          <input id="delay" type="number" min="0" max="600" step="1" value="30">
+        </div>
         <button type="button" id="test-smtp">Проверить SMTP</button>
       </div>
+      <p class="hint">Пауза снижает риск, что почтовый сервис заблокирует массовую
+        отправку. Для пачки из 50 писем с паузой 30 секунд отправка займёт около
+        25 минут и продолжится в фоне — страницу можно не закрывать.</p>
     </section>
 
     <section class="section">
@@ -406,7 +448,38 @@
       <h2>Получатели <small id="recipients-count"></small></h2>
       <input id="recipient-search" class="recipient-search" type="search"
              placeholder="Поиск по названию, e-mail, адресу…">
-      <p class="hint" id="recipients-hint">Каждое письмо отправляется отдельно и только после подтверждения.</p>
+      <div class="row tight" style="margin-bottom:8px;align-items:center">
+        <label style="display:flex;gap:8px;align-items:center;font-size:12px;color:var(--muted);flex:1.4">
+          <input type="checkbox" id="tips-only" style="accent-color:var(--accent)">
+          Только хорошие чаевые
+        </label>
+        <label style="display:flex;gap:6px;align-items:center;font-size:12px;color:var(--muted);flex:1">
+          Мин. потенциал
+          <input type="number" id="min-tip" min="0" max="100" value="70" style="width:76px;padding:6px 8px">
+        </label>
+      </div>
+      <div class="batch-box">
+        <div class="batch-head">
+          <b>Отправка пачкой</b>
+          <span id="batch-available"></span>
+        </div>
+        <p class="hint">Каждое письмо персонализируется отдельно: название заведения,
+          тема и источник подставляются для каждого получателя.</p>
+        <div class="batch-controls">
+          <button type="button" class="small batch-preset" data-count="5">5</button>
+          <button type="button" class="small batch-preset" data-count="10">10</button>
+          <button type="button" class="small batch-preset" data-count="50">50</button>
+          <button type="button" class="small batch-preset" data-count="all">Все</button>
+          <input id="batch-count" type="number" min="1" max="1000" value="5"
+                 aria-label="Сколько писем отправить за раз">
+          <button type="button" class="primary" id="batch-send">Отправить пачкой</button>
+        </div>
+        <div class="batch-progress" id="batch-progress" hidden>
+          <div class="progress-track"><div class="progress-fill" id="batch-fill"></div></div>
+          <div class="batch-status" id="batch-status"></div>
+        </div>
+      </div>
+      <p class="hint" id="recipients-hint">Можно отправить одно письмо или пачку — каждое письмо персонализируется.</p>
     </div>
     <div id="recipient-list"></div>
   </section>
@@ -455,6 +528,27 @@
   </div>
 </div>
 
+<div class="modal" id="batch-modal" hidden role="dialog" aria-modal="true" aria-labelledby="batch-title">
+  <div class="modal-card" style="width:min(700px,100%)">
+    <h3 id="batch-title">Подтвердите отправку пачки</h3>
+    <p>Письма уйдут подряд сразу после подтверждения. <b>Каждое письмо остаётся
+      персонализированным</b>: название заведения, тема и источник подставляются
+      из отчёта для каждого получателя.</p>
+    <div class="batch-summary">
+      <span class="badge blue">К отправке: <b id="batch-total"></b></span>
+      <span class="badge orange">Дневной лимит: <b id="batch-limit"></b></span>
+    </div>
+    <div class="batch-list" id="batch-list"></div>
+    <div class="modal-warning">Уже отправленные адреса будут пропущены, дневной
+      лимит соблюдается. Пауза между письмами задаётся в настройках SMTP.</div>
+    <div class="modal-error" id="batch-error"></div>
+    <div class="modal-actions">
+      <button type="button" class="ghost" id="batch-cancel">Отмена</button>
+      <button type="button" class="danger" id="batch-confirm">Подтвердить и отправить</button>
+    </div>
+  </div>
+</div>
+
 <div id="toast" role="status" aria-live="polite"></div>
 
 <script>
@@ -468,8 +562,13 @@
     previewSeq: 0,
     daily: { today: 0, limit: 50, remaining: 50 },
     filter: '',
+    tipsOnly: false,
+    minTip: 70,
     saving: false,
     sending: false,
+    batchRunning: false,
+    batchTimer: null,
+    batchJob: null,
   };
   let previewTimer = null;
   let toastTimer = null;
@@ -503,6 +602,7 @@
     rememberPassword: $('remember-password'),
     passwordHint: $('password-hint'),
     dailyLimit: $('daily-limit'),
+    delay: $('delay'),
     testSmtp: $('test-smtp'),
     resume: $('resume'),
     resumeFile: $('resume-file'),
@@ -516,9 +616,24 @@
     letterPath: $('letter-path'),
     logPath: $('log-path'),
     recipientSearch: $('recipient-search'),
+    tipsOnly: $('tips-only'),
+    minTip: $('min-tip'),
     recipientsCount: $('recipients-count'),
     recipientsHint: $('recipients-hint'),
     recipientList: $('recipient-list'),
+    batchAvailable: $('batch-available'),
+    batchCount: $('batch-count'),
+    batchSend: $('batch-send'),
+    batchProgress: $('batch-progress'),
+    batchFill: $('batch-fill'),
+    batchStatus: $('batch-status'),
+    batchModal: $('batch-modal'),
+    batchTotal: $('batch-total'),
+    batchLimit: $('batch-limit'),
+    batchList: $('batch-list'),
+    batchError: $('batch-error'),
+    batchCancel: $('batch-cancel'),
+    batchConfirm: $('batch-confirm'),
     previewTitle: $('preview-title'),
     previewEmail: $('preview-email'),
     previewBadges: $('preview-badges'),
@@ -593,6 +708,7 @@
       smtp_starttls: els.smtpStarttls.checked,
       remember_password: els.rememberPassword.checked,
       daily_limit: Number(els.dailyLimit.value || 50),
+      delay: Number(els.delay.value || 0),
       resume: els.resume.value.trim(),
       attach_resume: els.attachResume.checked,
     };
@@ -610,6 +726,7 @@
     els.smtpStarttls.checked = !!settings.smtp_starttls;
     els.rememberPassword.checked = !!settings.remember_password;
     els.dailyLimit.value = settings.daily_limit || 50;
+    els.delay.value = Number.isFinite(Number(settings.delay)) ? settings.delay : 30;
     els.subject.value = settings.subject || '';
     els.letter.value = settings.letter || '';
     els.resume.value = settings.resume || '';
@@ -723,9 +840,12 @@
       stat(data.stats.selected, 'уникальных адресов'),
       stat(`${data.sent_today} / ${data.daily_limit}`, 'отправлено сегодня', true),
     ].join('');
-    els.recipientsHint.textContent = data.stats.without_email
-      ? `Без e-mail: ${data.stats.without_email}. Догадок пропущено: ${data.stats.guessed}. Писем сегодня: ${data.sent_today}/${data.daily_limit}.`
-      : `Каждое письмо отправляется отдельно. Сегодня: ${data.sent_today}/${data.daily_limit}.`;
+    const parts = ['Сортировка: от максимального потенциала чаевых к минимальному.'];
+    if (data.stats.without_email) parts.push(`Без e-mail: ${data.stats.without_email}.`);
+    if (data.stats.guessed) parts.push(`Догадок пропущено: ${data.stats.guessed}.`);
+    if (data.stats.low_tips) parts.push(`Отфильтровано по чаевым: ${data.stats.low_tips}.`);
+    parts.push(`Сегодня: ${data.sent_today}/${data.daily_limit}.`);
+    els.recipientsHint.textContent = parts.join(' ');
   }
 
   function filteredRecipients() {
@@ -736,7 +856,197 @@
     ].join(' ').toLowerCase().includes(query));
   }
 
+  function batchCandidates() {
+    return filteredRecipients().filter((item) => !item.sent);
+  }
+
+  function requestedBatchCount() {
+    const count = Math.floor(Number(els.batchCount.value || 1));
+    return Math.max(1, Number.isFinite(count) ? count : 1);
+  }
+
+  function batchTargets() {
+    const available = batchCandidates();
+    const room = Math.max(0, state.daily.remaining);
+    const count = Math.min(available.length, room, requestedBatchCount());
+    return available.slice(0, count);
+  }
+
+  function updateBatchAvailability() {
+    const available = batchCandidates().length;
+    const room = Math.max(0, state.daily.remaining);
+    els.batchAvailable.textContent = `${available} готовы · осталось сегодня ${room}`;
+    els.batchSend.disabled = state.batchRunning || available <= 0 || room <= 0;
+  }
+
+  function renderBatchList(targets) {
+    return targets.map((item, index) => {
+      const tip = item.tip_label
+        ? `<span class="b-tip">${esc(item.tip_label)} · ${esc(String(item.tip_potential ?? ''))}</span>`
+        : '';
+      return `
+        <div class="batch-item">
+          <div>
+            <div><b>${index + 1}. ${esc(item.title)}</b></div>
+            <div class="b-email">${esc(item.email)}</div>
+          </div>
+          ${tip}
+        </div>`;
+    }).join('');
+  }
+
+  function openBatchConfirm() {
+    if (state.batchRunning) {
+      toast('Пачка уже отправляется — дождитесь завершения.', true);
+      return;
+    }
+    try {
+      validateCommonConfig();
+    } catch (error) {
+      toast(error.message, true);
+      return;
+    }
+    const targets = batchTargets();
+    if (!targets.length) {
+      toast('Нет получателей для отправки: все уже отправлены или лимит исчерпан.', true);
+      return;
+    }
+    els.batchTotal.textContent = String(targets.length);
+    els.batchLimit.textContent = `${state.daily.today} / ${state.daily.limit}, осталось ${state.daily.remaining}`;
+    els.batchList.innerHTML = renderBatchList(targets);
+    els.batchError.textContent = '';
+    els.batchConfirm.disabled = false;
+    els.batchConfirm.textContent = 'Подтвердить и отправить';
+    els.batchModal.hidden = false;
+    els.batchCancel.focus();
+  }
+
+  function closeBatchConfirm() {
+    if (state.batchRunning) return;
+    els.batchModal.hidden = true;
+    els.batchError.textContent = '';
+  }
+
+  function updateBatchProgress(job) {
+    const total = Number(job.total || 0);
+    const done = Number(job.done || 0);
+    const percent = total ? Math.min(100, Math.round((done / total) * 100)) : 0;
+    els.batchProgress.hidden = false;
+    els.batchFill.style.width = percent + '%';
+    let text = `Обработано ${done} из ${total}`;
+    if (job.sent) text += ` · отправлено ${job.sent}`;
+    if (job.failed) text += ` · ошибок ${job.failed}`;
+    if (job.skipped) text += ` · пропущено ${job.skipped}`;
+    if (job.current) text += ` · сейчас: ${job.current}`;
+    if (job.state === 'done') {
+      text = `Готово: отправлено ${job.sent || 0} из ${total}`;
+      if (job.failed) text += `, ошибок ${job.failed}`;
+      if (job.skipped) text += `, пропущено ${job.skipped}`;
+    }
+    if (job.state === 'error') text = `Ошибка: ${job.error || 'отправка прервана'}`;
+    els.batchStatus.textContent = text;
+    els.batchStatus.className = 'batch-status ' + (
+      job.state === 'error' ? 'error' : (job.state === 'done' ? 'ok' : '')
+    );
+    state.batchJob = job;
+  }
+
+  async function pollBatch() {
+    clearTimeout(state.batchTimer);
+    try {
+      const data = await fetchJson('/api/send/send-batch/status');
+      if (data.state === 'idle') {
+        state.batchRunning = false;
+        updateBatchAvailability();
+        return;
+      }
+      updateBatchProgress(data);
+      if (data.state === 'running') {
+        state.batchTimer = setTimeout(pollBatch, 1500);
+        return;
+      }
+      state.batchRunning = false;
+      updateBatchAvailability();
+      const result = data.results || {};
+      const sent = (result.sent || []).length;
+      const failed = (result.failed || []).length;
+      const skipped = (result.skipped || []).length;
+      let summary = `Пачка завершена: отправлено ${sent}, ошибок ${failed}, пропущено ${skipped}.`;
+      if (failed && result.failed[0] && result.failed[0].error) {
+        summary += ` Первая ошибка: ${result.failed[0].error}`;
+      }
+      els.recipientsHint.textContent = summary;
+      toast(summary, failed > 0 || data.state === 'error');
+      await loadRecipients();
+    } catch (error) {
+      state.batchRunning = false;
+      state.batchTimer = null;
+      updateBatchAvailability();
+      els.batchStatus.textContent = error.message;
+      els.batchStatus.className = 'batch-status error';
+      toast(error.message, true);
+    }
+  }
+
+  async function confirmBatch() {
+    if (state.batchRunning) return;
+    const targets = batchTargets();
+    if (!targets.length) {
+      els.batchError.textContent = 'Нет получателей для отправки.';
+      return;
+    }
+    els.batchConfirm.disabled = true;
+    els.batchCancel.disabled = true;
+    els.batchConfirm.textContent = 'Запускаю…';
+    els.batchError.textContent = '';
+    try {
+      const payload = {
+        ...configFromForm(),
+        emails: targets.map((item) => item.email),
+        confirm: true,
+      };
+      const data = await fetchJson('/api/send/send-batch', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      state.batchRunning = true;
+      els.batchModal.hidden = true;
+      els.batchProgress.hidden = false;
+      updateBatchAvailability();
+      updateBatchProgress(data.job || { state: 'running', total: targets.length });
+      toast(`Пачка запущена: ${targets.length} персонализированных писем.`);
+      pollBatch();
+    } catch (error) {
+      state.batchRunning = false;
+      els.batchError.textContent = error.message;
+      toast(error.message, true);
+    } finally {
+      els.batchConfirm.disabled = false;
+      els.batchCancel.disabled = false;
+      els.batchConfirm.textContent = 'Подтвердить и отправить';
+      updateBatchAvailability();
+    }
+  }
+
+  async function resumeBatch() {
+    try {
+      const data = await fetchJson('/api/send/send-batch/status');
+      if (data.state === 'running') {
+        state.batchRunning = true;
+        updateBatchProgress(data);
+        updateBatchAvailability();
+        pollBatch();
+      } else if (data.state === 'done' || data.state === 'error') {
+        updateBatchProgress(data);
+      }
+    } catch (_error) {
+      /* older server or no batch yet */
+    }
+  }
+
   function renderRecipients() {
+    updateBatchAvailability();
     const items = filteredRecipients();
     els.recipientsCount.textContent = `${items.length}${state.filter ? ' найдено' : ''}`;
     if (!state.recipients.length) {
@@ -756,6 +1066,10 @@
         badges.push('<span class="badge">Не отправлено</span>');
       }
       if (item.chain) badges.push(`<span class="badge orange" title="${esc(item.chain)}">Сеть</span>`);
+      if (item.tip_label) {
+        const tipClass = item.tip_potential >= 70 ? 'green' : item.tip_potential >= 50 ? 'blue' : 'orange';
+        badges.push(`<span class="badge ${tipClass}" title="${esc(item.tip_reason || '')}">Чаевые: ${esc(item.tip_label)} ${esc(String(item.tip_potential ?? ''))}</span>`);
+      }
       if (item.eligible && state.daily.remaining <= 0) {
         badges.push('<span class="badge red">Лимит дня</span>');
       }
@@ -779,10 +1093,18 @@
       renderRecipients();
       return;
     }
+    state.tipsOnly = !!els.tipsOnly.checked;
+    state.minTip = Math.max(0, Math.min(100, Number(els.minTip.value || 0)));
+    if (state.tipsOnly && !els.minTip.value) state.minTip = 70;
     els.recipientList.innerHTML = '<div class="empty">Читаю отчёт…</div>';
     els.recipientsHint.textContent = 'Загружаю получателей…';
     try {
-      const data = await fetchJson('/api/send/recipients?report=' + encodeURIComponent(report));
+      const params = new URLSearchParams({ report });
+      if (state.tipsOnly) {
+        params.set('tips_only', '1');
+        params.set('min_tip_potential', String(state.minTip || 70));
+      }
+      const data = await fetchJson('/api/send/recipients?' + params.toString());
       state.recipients = data.recipients || [];
       renderStats(data);
       const stillThere = state.current
@@ -817,6 +1139,10 @@
     }
     if (item.chain) badges.push(`<span class="badge orange">Сеть: ${esc(item.chain)}</span>`);
     badges.push(`<span class="badge blue">${esc(item.source_label || 'источник')}</span>`);
+    if (item.tip_label) {
+      const tipClass = item.tip_potential >= 70 ? 'green' : item.tip_potential >= 50 ? 'blue' : 'orange';
+      badges.push(`<span class="badge ${tipClass}">Чаевые: ${esc(item.tip_label)} ${esc(String(item.tip_potential ?? ''))}</span>`);
+    }
     return badges.join('');
   }
 
@@ -833,6 +1159,7 @@
     const notes = [];
     if (item.address) notes.push(item.address);
     if (item.phone) notes.push(item.phone);
+    if (item.tip_label) notes.push(`Потенциал чаевых: ${item.tip_label} (${item.tip_potential}/100)${item.tip_reason ? ' — ' + item.tip_reason : ''}`);
     if (item.chain) notes.push(`Сетевое заведение «${item.chain}» — проверьте, что это локальный адрес, а не общий корпоративный ящик.`);
     if (item.sent) notes.push(`Уже отправлено ${item.sent_at || ''}. Повторная отправка заблокирована.`);
     els.previewNote.textContent = notes.join(' · ');
@@ -862,10 +1189,12 @@
     renderPreviewHead(item);
     els.previewEmpty.hidden = true;
     els.iframeWrap.hidden = false;
-    els.sendBtn.disabled = item.sent || state.daily.remaining <= 0;
+    els.sendBtn.disabled = item.sent || state.daily.remaining <= 0 || state.batchRunning;
     els.sendBtn.textContent = item.sent
       ? 'Уже отправлено'
-      : (state.daily.remaining <= 0 ? 'Дневной лимит достигнут' : 'Отправить письмо');
+      : (state.batchRunning
+        ? 'Идёт отправка пачки…'
+        : (state.daily.remaining <= 0 ? 'Дневной лимит достигнут' : 'Отправить письмо'));
     if (refresh) schedulePreview();
   }
 
@@ -1057,11 +1386,8 @@
     }
   }
 
-  function validateBeforeSend() {
+  function validateCommonConfig() {
     const config = configFromForm();
-    if (!state.current) throw new Error('Выберите получателя.');
-    if (state.current.sent) throw new Error('Этот адрес уже отправлен.');
-    if (state.daily.remaining <= 0) throw new Error('Дневной лимит отправки уже достигнут.');
     if (!config.from_email || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(config.from_email)) {
       throw new Error('Укажите корректный e-mail отправителя.');
     }
@@ -1069,6 +1395,15 @@
     if (config.attach_resume && !config.resume.trim()) {
       throw new Error('Выберите файл резюме или снимите галочку «Прикреплять резюме».');
     }
+    return config;
+  }
+
+  function validateBeforeSend() {
+    const config = validateCommonConfig();
+    if (state.batchRunning) throw new Error('Сейчас отправляется пачка писем — дождитесь завершения.');
+    if (!state.current) throw new Error('Выберите получателя.');
+    if (state.current.sent) throw new Error('Этот адрес уже отправлен.');
+    if (state.daily.remaining <= 0) throw new Error('Дневной лимит отправки уже достигнут.');
     return config;
   }
 
@@ -1161,11 +1496,28 @@
       state.filter = els.recipientSearch.value;
       renderRecipients();
     });
+    els.tipsOnly.addEventListener('change', () => loadRecipients());
+    els.minTip.addEventListener('change', () => loadRecipients());
     els.recipientList.addEventListener('click', (event) => {
       const button = event.target.closest('.recipient');
       if (!button) return;
       const item = state.recipients.find((entry) => entry.email === button.dataset.email);
       if (item) selectRecipient(item, true);
+    });
+    document.querySelectorAll('.batch-preset').forEach((button) => {
+      button.addEventListener('click', () => {
+        const raw = button.dataset.count;
+        const available = batchCandidates().length;
+        const room = Math.max(0, state.daily.remaining);
+        const value = raw === 'all' ? Math.max(1, Math.min(available, room)) : Number(raw);
+        els.batchCount.value = String(value);
+      });
+    });
+    els.batchSend.addEventListener('click', openBatchConfirm);
+    els.batchCancel.addEventListener('click', closeBatchConfirm);
+    els.batchConfirm.addEventListener('click', confirmBatch);
+    els.batchModal.addEventListener('click', (event) => {
+      if (event.target === els.batchModal) closeBatchConfirm();
     });
     els.boldBtn.addEventListener('click', () => wrapSelection('**', '**'));
     els.bulletBtn.addEventListener('click', () => prefixSelectedLines('- '));
@@ -1238,7 +1590,9 @@
       if (event.target === els.modal) closeConfirm();
     });
     document.addEventListener('keydown', (event) => {
-      if (event.key === 'Escape' && !els.modal.hidden) closeConfirm();
+      if (event.key !== 'Escape') return;
+      if (!els.modal.hidden) closeConfirm();
+      if (!els.batchModal.hidden) closeBatchConfirm();
     });
   }
 
@@ -1246,6 +1600,7 @@
     bind();
     try {
       await loadSettings();
+      await resumeBatch();
     } catch (error) {
       els.recipientList.innerHTML = `<div class="empty">${esc(error.message)}</div>`;
       toast(error.message, true);

@@ -75,15 +75,15 @@ def test_xlsx_has_links_filters_and_summary(tmp_path):
     sheet = workbook["Контакты"]
     assert sheet["A1"].value == "№"
     assert sheet["B2"].value == "Coastal Salt"
-    assert sheet["G2"].hyperlink.target == "https://coastalsaltoc.com"
-    assert sheet["I2"].hyperlink.target == "mailto:info@coastalsaltoc.com"
-    assert sheet["J3"].value == "https://www.facebook.com/shawarmastand"
-    assert sheet["M2"].value == "Найден на сайте"
+    assert sheet["J2"].hyperlink.target == "https://coastalsaltoc.com"
+    assert sheet["L2"].hyperlink.target == "mailto:info@coastalsaltoc.com"
+    assert sheet["M3"].value == "https://www.facebook.com/shawarmastand"
+    assert sheet["P2"].value == "Найден на сайте"
     assert sheet.freeze_panes == "B2"
-    assert sheet.auto_filter.ref == "A1:V5"
+    assert sheet.auto_filter.ref == "A1:Y5"
     assert sheet.max_row == 5
-    assert sheet["T1"].value == "Откуда основной e-mail"
-    assert sheet["V1"].value == "Сеть"
+    assert sheet["W1"].value == "Откуда основной e-mail"
+    assert sheet["Y1"].value == "Сеть"
 
     summary = workbook["Сводка"]
     values = [cell.value for row in summary.iter_rows() for cell in row]
@@ -113,7 +113,7 @@ def test_chain_rows_get_separate_sheet_and_roundtrip(tmp_path):
     )
     workbook = load_workbook(path)
     assert workbook.sheetnames == ["Контакты", "Сети", "Сводка"]
-    assert workbook["Контакты"]["V2"].value == "Dunkin'"
+    assert workbook["Контакты"]["Y2"].value == "Dunkin'"
     assert workbook["Сети"]["A2"].value == "Dunkin'"
     assert workbook["Сети"]["G2"].value == "Сеть — заявка на сайте"
 

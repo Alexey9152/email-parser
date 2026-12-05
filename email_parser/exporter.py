@@ -32,6 +32,9 @@ CSV_COLUMNS = (
     ("Rating", "rating"),
     ("Reviews", "reviews"),
     ("Price", "price"),
+    ("Tip potential", "tip_potential"),
+    ("Tip label", "tip_label"),
+    ("Tip reason", "tip_reason"),
     ("Website", "website"),
     ("Emails", "emails"),
     ("Primary Email", "primary_email"),
@@ -134,6 +137,9 @@ XLSX_HEADERS = (
     ("Рейтинг", 8),
     ("Отзывов", 9),
     ("Цена", 7),
+    ("Потенциал чаевых", 12),
+    ("Уровень чаевых", 16),
+    ("Почему так", 36),
     ("Сайт", 34),
     ("E-mail", 32),
     ("Основной e-mail", 26),
@@ -197,6 +203,9 @@ def save_results_xlsx(
             row.rating,
             row.reviews,
             row.price,
+            row.tip_potential,
+            row.tip_label,
+            row.tip_reason,
             row.website,
             ", ".join(row.emails),
             row.primary_email,
@@ -220,28 +229,28 @@ def save_results_xlsx(
         for column, value in enumerate(values, start=1):
             cell = sheet.cell(row=row_index, column=column, value=value)
             cell.alignment = wrap
-        for column in (1, 4, 5, 6, 13, 17, 18):
+        for column in (1, 4, 5, 6, 7, 16, 20, 21):
             sheet.cell(row=row_index, column=column).alignment = center
 
-        for column, url in ((7, row.website), (10, row.facebook_url), (15, row.google_maps_url)):
+        for column, url in ((10, row.website), (13, row.facebook_url), (18, row.google_maps_url)):
             cell = sheet.cell(row=row_index, column=column)
             if url:
                 cell.hyperlink = url
                 cell.font = link_font
 
-        primary = sheet.cell(row=row_index, column=9)
+        primary = sheet.cell(row=row_index, column=12)
         if row.primary_email:
             primary.hyperlink = f"mailto:{row.primary_email}"
             primary.font = link_font
 
-        status_cell = sheet.cell(row=row_index, column=13)
+        status_cell = sheet.cell(row=row_index, column=16)
         fill = STATUS_FILLS.get(row.status)
         if fill:
             status_cell.fill = PatternFill("solid", fgColor=fill)
 
     last_row = max(2, len(results) + 1)
     sheet.freeze_panes = "B2"
-    sheet.auto_filter.ref = f"A1:V{last_row}"
+    sheet.auto_filter.ref = f"A1:Y{last_row}"
 
     _write_chains(workbook, results)
     _write_summary(workbook, results, meta)
@@ -519,34 +528,45 @@ def load_results_xlsx(path: str | Path) -> list[ContactResult]:
         sources_raw = str(cell(values, "Источник", "Sources") or "")
         sources = [item.strip() for item in sources_raw.split(";") if item.strip()]
 
-        results.append(
-            ContactResult(
-                title=title,
-                website=str(cell(values, "Сайт", "Website") or "").strip(),
-                emails=emails,
-                facebook_url=str(
-                    cell(values, "Facebook") or ""
-                ).strip(),
-                phone=str(cell(values, "Телефон", "Phone") or "").strip(),
-                address=str(cell(values, "Адрес", "Address") or "").strip(),
-                status=status,
-                sources=sources,
-                google_maps_url=str(
-                    cell(values, "Google Maps", "Google Maps URL") or ""
-                ).strip(),
-                note=str(cell(values, "Примечание", "Note") or "").strip(),
-                category=str(cell(values, "Категория", "Category") or "").strip(),
-                chain=str(cell(values, "Сеть", "Chain") or "").strip(),
-                rating=_as_float(cell(values, "Рейтинг", "Rating")),
-                reviews=_as_int(cell(values, "Отзывов", "Reviews")),
-                price=str(cell(values, "Цена", "Price") or "").strip(),
-                latitude=_as_float(cell(values, "Широта", "Latitude")),
-                longitude=_as_float(cell(values, "Долгота", "Longitude")),
-                source_query=str(cell(values, "Запрос", "Query") or "").strip(),
-                email_sources={primary: source} if primary and source else {},
-                primary_email_override=primary,
+        row = ContactResult(
+            title=title,
+            website=str(cell(values, "Сайт", "Website") or "").strip(),
+            emails=emails,
+            facebook_url=str(
+                cell(values, "Facebook") or ""
+            ).strip(),
+            phone=str(cell(values, "Телефон", "Phone") or "").strip(),
+            address=str(cell(values, "Адрес", "Address") or "").strip(),
+            status=status,
+            sources=sources,
+            google_maps_url=str(
+                cell(values, "Google Maps", "Google Maps URL") or ""
+            ).strip(),
+            note=str(cell(values, "Примечание", "Note") or "").strip(),
+            category=str(cell(values, "Категория", "Category") or "").strip(),
+            chain=str(cell(values, "Сеть", "Chain") or "").strip(),
+            rating=_as_float(cell(values, "Рейтинг", "Rating")),
+            reviews=_as_int(cell(values, "Отзывов", "Reviews")),
+            price=str(cell(values, "Цена", "Price") or "").strip(),
+            tip_potential=_as_int(
+                cell(values, "Потенциал чаевых", "Tip potential")
             )
+            or 0,
+            tip_label=str(
+                cell(values, "Уровень чаевых", "Tip label") or ""
+            ).strip(),
+            tip_reason=str(
+                cell(values, "Почему так", "Tip reason") or ""
+            ).strip(),
+            latitude=_as_float(cell(values, "Широта", "Latitude")),
+            longitude=_as_float(cell(values, "Долгота", "Longitude")),
+            source_query=str(cell(values, "Запрос", "Query") or "").strip(),
+            email_sources={primary: source} if primary and source else {},
+            primary_email_override=primary,
         )
+        if not row.tip_label and not row.tip_potential:
+            row.refresh_tip_potential()
+        results.append(row)
     return results
 
 
