@@ -369,8 +369,41 @@ def test_reports_listing_shows_city_and_venues(tmp_path):
     wildwood = next(report for report in reports if report["folder"] == "wildwood")
     assert wildwood["city"] == "Wildwood, NJ"
     assert wildwood["venues"] == 1
-    assert wildwood["provider"] == "playwright"
+    assert wildwood["emails"] == 1
+    assert wildwood["important"] is False
     assert wildwood["modified"]
+    # One folder -> one report: the JSON twin never doubles the list.
+    assert all(sum(1 for r in reports if r["folder"] == f) == 1 for f in {"ui-test", "wildwood"})
+
+
+def _city_contact(title: str, email: str) -> ContactResult:
+    return ContactResult(
+        title=title,
+        emails=[email],
+        email_sources={email: SOURCE_FB_PAGE},
+        status=STATUS_FB,
+        address=f"{title} St, Ocean City, MD 21842, United States",
+    )
+
+
+def test_big_report_gets_real_city_name_and_important_flag(tmp_path):
+    _settings, app = _app(tmp_path)
+    big_dir = tmp_path / "ocean-city"
+    big_dir.mkdir()
+    rows = [_city_contact(f"Venue {i}", f"venue{i}@oc.example") for i in range(6)]
+    save_results_xlsx(
+        big_dir / "final_contacts.xlsx",
+        rows,
+        meta={"queries": ["restaurant"], "provider": "playwright"},
+    )
+    client = app.test_client()
+
+    reports = client.get("/api/send/reports").get_json()["reports"]
+    big = next(report for report in reports if report["folder"] == "ocean-city")
+    assert big["city"] == "Ocean City, MD"
+    assert big["venues"] == 6
+    assert big["emails"] == 6
+    assert big["important"] is True
 
 
 def test_ignore_daily_limit_removes_the_cap(tmp_path, monkeypatch):

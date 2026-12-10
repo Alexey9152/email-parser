@@ -224,6 +224,66 @@
     background: #172d44; border-color: #235579; color: #a5d8ff;
   }
   .downloads a.send-case:hover { background: #1b3a5c; box-shadow: 0 8px 18px rgba(77, 171, 247, .18); }
+
+  /* ---------------------------------------------------------- showcase --- */
+  body::before, body::after {
+    content: ""; position: fixed; inset: -20vmax; z-index: -1;
+    pointer-events: none; will-change: transform;
+  }
+  body::before {
+    background:
+      radial-gradient(42vmax 30vmax at 80% 10%, rgba(245, 159, 0, .12), transparent 62%),
+      radial-gradient(30vmax 24vmax at 10% 90%, rgba(93, 173, 226, .10), transparent 60%);
+    animation: aurora-a 26s ease-in-out infinite;
+  }
+  body::after {
+    background:
+      radial-gradient(36vmax 26vmax at 15% 15%, rgba(139, 92, 246, .09), transparent 60%),
+      radial-gradient(30vmax 22vmax at 85% 85%, rgba(245, 159, 0, .08), transparent 58%);
+    animation: aurora-b 34s ease-in-out infinite;
+  }
+  @keyframes aurora-a {
+    0%, 100% { transform: translate(0, 0) scale(1); }
+    50% { transform: translate(2.5vmax, 1.5vmax) scale(1.06); }
+  }
+  @keyframes aurora-b {
+    0%, 100% { transform: translate(0, 0) scale(1); }
+    50% { transform: translate(-2vmax, -1.2vmax) scale(1.05); }
+  }
+  #sidebar {
+    border-right: 1px solid rgba(148, 180, 205, .14);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .045), 24px 0 60px rgba(0, 0, 0, .35);
+    animation: rise .5s cubic-bezier(.2, .7, .3, 1) both;
+  }
+  #map-wrap { animation: rise .5s .1s cubic-bezier(.2, .7, .3, 1) both; }
+  @keyframes rise {
+    from { opacity: 0; transform: translateY(12px); }
+    to { opacity: 1; transform: none; }
+  }
+  header h1 {
+    background: linear-gradient(90deg, #ffffff, #ffc078, #ffd43b, #ffc078, #ffffff);
+    background-size: 300% auto;
+    animation: pan 9s linear infinite;
+    -webkit-background-clip: text; background-clip: text; color: transparent;
+  }
+  @keyframes pan { to { background-position: 300% center; } }
+  button.primary { position: relative; overflow: hidden; }
+  button.primary::after {
+    content: ""; position: absolute; inset: 0; pointer-events: none;
+    background: linear-gradient(110deg, transparent 25%, rgba(255, 255, 255, .38) 50%, transparent 75%);
+    transform: translateX(-130%);
+  }
+  button.primary:hover:not(:disabled)::after {
+    transform: translateX(130%);
+    transition: transform .65s ease;
+  }
+  .progress-fill { box-shadow: 0 0 14px rgba(245, 159, 0, .45); }
+  .map-tools button.active {
+    box-shadow: inset 3px 0 0 rgba(27, 18, 6, .35), 0 8px 24px rgba(245, 159, 0, .35);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation: none !important; transition: none !important; }
+  }
 </style>
 </head>
 <body>

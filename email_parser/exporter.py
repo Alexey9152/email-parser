@@ -23,7 +23,7 @@ from .models import (
     ContactResult,
     Restaurant,
 )
-from .utils import Area, ensure_parent, unique
+from .utils import Area, clean_whitespace, ensure_parent, unique
 
 CSV_COLUMNS = (
     ("Name", "title"),
@@ -596,6 +596,8 @@ def load_report_meta(path: str | Path) -> dict[str, Any]:
         "provider": "",
         "generated": "",
         "venues": 0,
+        "emails": 0,
+        "city": "",
     }
     try:
         if path.suffix.lower() == ".xlsx":
@@ -625,6 +627,45 @@ def load_report_meta(path: str | Path) -> dict[str, Any]:
                         )
                     except ValueError:
                         meta["venues"] = 0
+                if "Контакты" in getattr(workbook, "sheetnames", []):
+                    sheet = workbook["Контакты"]
+                    rows_iter = sheet.iter_rows(min_row=1, values_only=True)
+                    header_row = next(rows_iter, None) or ()
+                    columns = {
+                        str(value or "").strip(): index
+                        for index, value in enumerate(header_row)
+                    }
+                    # Older reports predate the tip columns, so fixed indexes
+                    # would misread the sheet; resolve columns by header name.
+                    email_idx = columns.get("Основной e-mail")
+                    address_idx = columns.get("Адрес")
+                    cities: dict[str, int] = {}
+                    venues = 0
+                    emails = 0
+                    for row in rows_iter:
+                        if not row or all(value is None for value in row):
+                            continue
+                        venues += 1
+                        primary = (
+                            str(row[email_idx] or "").strip()
+                            if email_idx is not None and len(row) > email_idx
+                            else ""
+                        )
+                        if primary:
+                            emails += 1
+                        address = (
+                            str(row[address_idx] or "").strip()
+                            if address_idx is not None and len(row) > address_idx
+                            else ""
+                        )
+                        city = _city_from_address(address)
+                        if city:
+                            cities[city] = cities.get(city, 0) + 1
+                    if venues:
+                        meta["venues"] = venues
+                    meta["emails"] = emails
+                    if cities:
+                        meta["city"] = max(cities.items(), key=lambda item: item[1])[0]
             finally:
                 try:
                     workbook.close()
@@ -633,7 +674,18 @@ def load_report_meta(path: str | Path) -> dict[str, Any]:
         elif path.suffix.lower() == ".json":
             payload = json.loads(path.read_text(encoding="utf-8"))
             rows = payload if isinstance(payload, list) else []
+            cities: dict[str, int] = {}
+            for item in rows:
+                if not isinstance(item, dict):
+                    continue
+                if item.get("primary_email") or item.get("emails"):
+                    meta["emails"] += 1
+                city = _city_from_address(str(item.get("address") or ""))
+                if city:
+                    cities[city] = cities.get(city, 0) + 1
             meta["venues"] = len(rows)
+            if cities:
+                meta["city"] = max(cities.items(), key=lambda item: item[1])[0]
             meta["queries"] = unique(
                 str(item.get("source_query") or "").strip()
                 for item in rows
@@ -642,6 +694,24 @@ def load_report_meta(path: str | Path) -> dict[str, Any]:
     except (OSError, ValueError, RuntimeError):
         return meta
     return meta
+
+
+# "3401 New Jersey Ave, Wildwood, NJ 08260, United States" -> "Wildwood, NJ"
+_CITY_IN_ADDRESS_RE = re.compile(
+    r",\s*([A-Za-z][A-Za-z .''-]*?)\s*,\s*([A-Z]{2})\s+\d{4,5}(?:-\d{4})?\b"
+)
+
+
+def _city_from_address(address: str) -> str:
+    """Pull a human city name out of a US-style venue address."""
+    match = _CITY_IN_ADDRESS_RE.search(address or "")
+    if not match:
+        return ""
+    city = clean_whitespace(match.group(1))
+    state = match.group(2)
+    if not city or city.lower() in {"united states", "usa", "usa usa"}:
+        return ""
+    return f"{city}, {state}"
 
 
 def rows_with_email(results: Iterable[ContactResult]) -> list[ContactResult]:

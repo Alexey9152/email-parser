@@ -98,16 +98,27 @@ def _report_candidates(settings: Settings) -> list[Path]:
     root = settings.data_dir
     if not root.exists():
         return []
-    candidates = [
-        path
-        for path in root.rglob("final_contacts.*")
-        if path.is_file() and path.suffix.lower() in {".xlsx", ".json"}
-    ]
+    by_folder: dict[str, list[Path]] = {}
+    for path in root.rglob("final_contacts.*"):
+        if not path.is_file() or path.suffix.lower() not in {".xlsx", ".json"}:
+            continue
+        by_folder.setdefault(str(path.parent), []).append(path)
+    candidates: list[Path] = []
+    for paths in by_folder.values():
+        # Excel is the primary format; JSON only fills in when xlsx is missing,
+        # so one city is never listed twice.
+        chosen = next((p for p in paths if p.suffix.lower() == ".xlsx"), paths[0])
+        candidates.append(chosen)
     return sorted(
         candidates,
         key=lambda item: item.stat().st_mtime,
         reverse=True,
     )
+
+
+# Reports with fewer unique addresses than this are hidden in the /send picker
+# behind the "показать все" toggle: they are usually test runs.
+MIN_REPORT_EMAILS = 5
 
 
 def list_reports(settings: Settings) -> list[dict[str, Any]]:
@@ -119,6 +130,8 @@ def list_reports(settings: Settings) -> list[dict[str, Any]]:
             parent = path.parent.name
             meta = _cached_report_meta(path)
             queries = [str(query) for query in (meta.get("queries") or []) if query]
+            city = _report_city(meta, queries, parent)
+            emails = int(meta.get("emails") or 0)
             reports.append(
                 {
                     "path": label,
@@ -127,16 +140,43 @@ def list_reports(settings: Settings) -> list[dict[str, Any]]:
                     "name": path.name,
                     "modified": modified.strftime("%Y-%m-%d %H:%M"),
                     "size": path.stat().st_size,
-                    "city": queries[0] if queries else parent,
+                    "city": city,
                     "queries": queries[:12],
                     "venues": int(meta.get("venues") or 0),
+                    "emails": emails,
                     "provider": str(meta.get("provider") or ""),
                     "generated": str(meta.get("generated") or ""),
+                    "important": emails >= MIN_REPORT_EMAILS,
                 }
             )
         except OSError:
             continue
     return reports
+
+
+def _report_city(meta: dict[str, Any], queries: list[str], folder: str) -> str:
+    """A human city name: venue addresses first, then the query, then folder."""
+    from .utils import city_from_query
+
+    if meta.get("city"):
+        return str(meta["city"])
+    for candidate in ([str(meta.get("query") or "")] if meta.get("query") else []) + queries:
+        city = city_from_query(candidate)
+        if city:
+            return city
+    if queries:
+        return clean_report_label(queries[0])
+    return clean_report_label(folder)
+
+
+def clean_report_label(value: str) -> str:
+    """Make a folder/query usable as a card title."""
+    text = " ".join(str(value or "").split())
+    if not text:
+        return "Отчёт"
+    if len(text) > 34:
+        text = text[:33].rstrip() + "…"
+    return text
 
 
 def _default_resume(settings: Settings) -> Path | None:
