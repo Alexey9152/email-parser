@@ -6,19 +6,23 @@
 <title>email-parser — отправка писем</title>
 <style>
   :root {
-    --bg: #0f1720;
-    --panel: #17222c;
-    --panel-2: #1e2b37;
+    --bg: #0b1118;
+    --panel: rgba(21, 31, 42, .92);
+    --panel-2: rgba(30, 43, 56, .92);
     --panel-3: #243443;
-    --text: #e6edf3;
-    --muted: #93a4b5;
-    --accent: #f08c00;
-    --accent-2: #ffa94d;
+    --field: rgba(14, 22, 32, .85);
+    --text: #e9eef5;
+    --muted: #94a5b6;
+    --accent: #f59f00;
+    --accent-2: #ffc078;
+    --accent-soft: rgba(245, 159, 0, .16);
     --green: #37b24d;
     --green-soft: #183a24;
     --red: #e03131;
     --red-soft: #3b1d1d;
-    --border: #2b3a48;
+    --border: rgba(148, 180, 205, .16);
+    --border-strong: rgba(148, 180, 205, .3);
+    --shadow: 0 18px 45px rgba(0, 0, 0, .45);
     --blue-soft: #172d44;
   }
   * { box-sizing: border-box; }
@@ -27,26 +31,47 @@
   body {
     font-family: "Segoe UI", system-ui, sans-serif;
     background:
-      radial-gradient(1200px 500px at 90% -10%, rgba(240,140,0,.07), transparent 60%),
+      radial-gradient(1100px 480px at 88% -12%, rgba(245, 159, 0, .10), transparent 60%),
+      radial-gradient(760px 420px at -8% 108%, rgba(77, 171, 247, .08), transparent 62%),
       var(--bg);
     color: var(--text);
   }
+  ::-webkit-scrollbar { width: 10px; height: 10px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb {
+    background: #2b3a48; border-radius: 99px; border: 2px solid transparent;
+    background-clip: padding-box;
+  }
+  ::-webkit-scrollbar-thumb:hover { background: #40566a; background-clip: padding-box; }
   header {
     min-height: 58px; padding: 12px 20px;
-    background: linear-gradient(90deg, #1b2a38, #16212b);
+    background: linear-gradient(90deg, rgba(27, 42, 56, .92), rgba(22, 33, 43, .92));
     border-bottom: 1px solid var(--border);
     display: flex; align-items: center; gap: 16px; flex-wrap: wrap;
     position: sticky; top: 0; z-index: 1000;
+    backdrop-filter: blur(10px);
   }
-  header h1 { font-size: 18px; margin: 0; letter-spacing: .3px; }
+  header::after {
+    content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 1px;
+    background: linear-gradient(90deg, transparent, rgba(245, 159, 0, .55), transparent);
+  }
+  header h1 {
+    font-size: 19px; margin: 0; letter-spacing: .3px;
+    background: linear-gradient(90deg, #ffffff, var(--accent-2));
+    -webkit-background-clip: text; background-clip: text; color: transparent;
+  }
   header .sub { color: var(--muted); font-size: 12.5px; flex: 1; min-width: 180px; }
   nav { display: flex; gap: 6px; }
   nav a {
     text-decoration: none; color: var(--muted); font-size: 13px; font-weight: 600;
-    padding: 7px 12px; border-radius: 8px; border: 1px solid transparent;
+    padding: 7px 13px; border-radius: 999px; border: 1px solid transparent;
+    transition: color .15s, border-color .15s, background .15s;
   }
-  nav a:hover { color: var(--accent-2); border-color: var(--border); }
-  nav a.active { color: #1b1206; background: var(--accent); border-color: var(--accent); }
+  nav a:hover { color: var(--accent-2); border-color: var(--border-strong); }
+  nav a.active {
+    color: #1b1206; background: linear-gradient(180deg, var(--accent-2), var(--accent));
+    border-color: transparent; box-shadow: 0 6px 18px rgba(245, 159, 0, .3);
+  }
   .layout {
     display: grid;
     grid-template-columns: 430px minmax(310px, .9fr) minmax(420px, 1.15fr);
@@ -58,11 +83,12 @@
   .panel {
     background: var(--panel);
     border: 1px solid var(--border);
-    border-radius: 12px;
+    border-radius: 16px;
     min-height: 0;
     overflow-y: auto;
     padding: 15px;
-    box-shadow: 0 8px 28px rgba(0,0,0,.15);
+    box-shadow: var(--shadow);
+    backdrop-filter: blur(10px);
   }
   .panel h2 {
     margin: 0 0 10px; font-size: 15px; letter-spacing: .2px;
@@ -82,25 +108,32 @@
   label.field { display: block; font-size: 11.5px; color: var(--muted); margin: 11px 0 5px; }
   input[type=text], input[type=email], input[type=password], input[type=number],
   input[type=search], select, textarea {
-    width: 100%; padding: 9px 10px; border-radius: 8px; border: 1px solid var(--border);
-    background: var(--panel-2); color: var(--text); font-size: 13.5px; outline: none;
-    font-family: inherit;
+    width: 100%; padding: 9px 10px; border-radius: 10px; border: 1px solid var(--border);
+    background: var(--field); color: var(--text); font-size: 13.5px; outline: none;
+    font-family: inherit; transition: border-color .15s, box-shadow .15s;
   }
   textarea { resize: vertical; }
-  input:focus, select:focus, textarea:focus { border-color: var(--accent); }
+  input:focus, select:focus, textarea:focus {
+    border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft);
+  }
   input[readonly] { color: var(--muted); }
   button {
-    background: var(--panel-2); color: var(--text); border: 1px solid var(--border);
-    border-radius: 8px; padding: 8px 12px; font-size: 12.5px; cursor: pointer;
+    background: var(--panel-3); color: var(--text); border: 1px solid var(--border);
+    border-radius: 10px; padding: 8px 12px; font-size: 12.5px; cursor: pointer;
     font-family: inherit;
+    transition: border-color .15s, color .15s, transform .15s, box-shadow .15s, filter .15s;
   }
-  button:hover:not(:disabled) { border-color: var(--accent); color: var(--accent-2); }
+  button:hover:not(:disabled) { border-color: var(--border-strong); color: var(--accent-2); }
   button:disabled { opacity: .5; cursor: wait; }
   button.primary {
     background: linear-gradient(180deg, var(--accent-2), var(--accent));
     color: #1b1206; font-weight: 700; border: 0;
+    box-shadow: 0 10px 24px rgba(245, 159, 0, .26);
   }
-  button.primary:hover:not(:disabled) { color: #1b1206; filter: brightness(1.06); }
+  button.primary:hover:not(:disabled) {
+    color: #1b1206; filter: brightness(1.05);
+    transform: translateY(-1px); box-shadow: 0 14px 30px rgba(245, 159, 0, .34);
+  }
   button.danger {
     background: linear-gradient(180deg, #ff6b6b, #d94848);
     color: #240606; font-weight: 700; border: 0;
@@ -110,16 +143,64 @@
   .row { display: flex; gap: 8px; }
   .row > * { flex: 1; min-width: 0; }
   .row.tight { gap: 6px; }
-  .report-row { display: flex; gap: 7px; align-items: stretch; }
-  .report-row select { flex: 1; min-width: 0; }
+  .report-card {
+    width: 100%; text-align: left; display: block; padding: 11px 12px;
+    border-radius: 12px; border: 1px solid var(--border); background: var(--field);
+    cursor: pointer; transition: border-color .15s, box-shadow .15s, transform .15s;
+  }
+  .report-card:hover { border-color: var(--border-strong); transform: translateY(-1px); }
+  .report-card .r-city {
+    font-size: 14px; font-weight: 700; line-height: 1.25;
+    display: flex; align-items: center; gap: 7px; flex-wrap: wrap;
+  }
+  .report-card .r-city .pin { font-size: 13px; }
+  .report-card .r-path {
+    color: var(--muted); font-size: 11px; margin-top: 4px;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .report-card .r-chips { display: flex; gap: 5px; flex-wrap: wrap; margin-top: 8px; }
+  .report-card .r-chips span {
+    color: var(--accent-2); border: 1px solid rgba(245, 159, 0, .35);
+    background: rgba(245, 159, 0, .10); border-radius: 999px;
+    padding: 2px 8px; font-size: 10.5px; font-weight: 600; white-space: nowrap;
+  }
+  .report-card .r-chips span.dim {
+    color: var(--muted); border-color: var(--border); background: transparent; font-weight: 500;
+  }
+  .report-grid {
+    display: grid; grid-template-columns: 1fr; gap: 7px; margin-top: 9px;
+    max-height: 300px; overflow-y: auto; padding-right: 2px;
+  }
+  .report-item {
+    text-align: left; width: 100%; padding: 10px 11px; border-radius: 12px;
+    border: 1px solid var(--border); background: var(--field); cursor: pointer;
+    transition: border-color .15s, box-shadow .15s, transform .15s;
+  }
+  .report-item:hover { border-color: var(--border-strong); transform: translateY(-1px); }
+  .report-item.selected {
+    border-color: var(--accent);
+    background: linear-gradient(180deg, rgba(245, 159, 0, .12), rgba(245, 159, 0, .05));
+    box-shadow: 0 8px 22px rgba(245, 159, 0, .18);
+  }
+  .report-item .r-city { font-size: 13px; font-weight: 700; line-height: 1.3; }
+  .report-item .r-path {
+    color: var(--muted); font-size: 10.5px; margin-top: 3px;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .report-item .r-chips { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 7px; }
+  .report-item .r-chips span {
+    color: var(--muted); border: 1px solid var(--border); border-radius: 999px;
+    padding: 1.5px 7px; font-size: 10px; white-space: nowrap;
+  }
+  .report-item .r-chips span.hot { color: var(--accent-2); border-color: rgba(245, 159, 0, .35); }
   .toolbar {
     display: flex; gap: 5px; flex-wrap: wrap; align-items: center;
     padding: 7px; border: 1px solid var(--border); border-bottom: 0;
-    border-radius: 8px 8px 0 0; background: var(--panel-2);
+    border-radius: 10px 10px 0 0; background: var(--field);
   }
   .toolbar select { width: auto; max-width: 190px; padding: 6px 8px; font-size: 11.5px; }
   #letter {
-    min-height: 330px; border-radius: 0 0 8px 8px;
+    min-height: 330px; border-radius: 0 0 10px 10px;
     font-family: "Segoe UI", system-ui, sans-serif; line-height: 1.5;
   }
   .checks { display: grid; gap: 7px; margin-top: 9px; }
@@ -131,23 +212,50 @@
   .save-state.error { color: #ff8787; }
   .stats { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; margin-top: 10px; }
   .stat {
-    padding: 7px 9px; border-radius: 8px; background: var(--panel-2);
+    padding: 7px 9px; border-radius: 10px; background: var(--field);
     border: 1px solid var(--border); color: var(--muted); font-size: 10.8px;
-    line-height: 1.25;
+    line-height: 1.25; transition: transform .15s, border-color .15s;
   }
+  .stat:hover { transform: translateY(-1px); border-color: var(--border-strong); }
   .stat b { display: block; color: var(--text); font-size: 17px; margin-bottom: 2px; }
   .stat.accent b { color: var(--accent-2); }
   .recipients-panel { display: flex; flex-direction: column; padding-bottom: 0; }
-  .recipients-panel .list-head { position: sticky; top: 0; z-index: 2; background: var(--panel); padding-bottom: 8px; }
+  .recipients-panel .list-head {
+    position: sticky; top: 0; z-index: 2; padding-bottom: 8px;
+    background: linear-gradient(180deg, rgba(21, 31, 42, .97), rgba(21, 31, 42, .92));
+    backdrop-filter: blur(6px);
+  }
   #recipient-list { flex: 1; overflow-y: auto; padding-bottom: 12px; }
   .recipient {
-    display: block; width: 100%; text-align: left; margin-bottom: 7px; padding: 10px;
-    border-radius: 9px; border: 1px solid var(--border); background: var(--panel-2);
-    color: var(--text); cursor: pointer; transition: .15s border, .15s background;
+    display: flex; gap: 10px; align-items: flex-start; width: 100%; text-align: left;
+    margin-bottom: 7px; padding: 10px; border-radius: 12px; border: 1px solid var(--border);
+    background: var(--field); color: var(--text); cursor: pointer;
+    transition: border-color .15s, background .15s, transform .15s, box-shadow .15s;
   }
-  .recipient:hover { border-color: #52687c; }
-  .recipient.active { border-color: var(--accent); background: #263140; }
-  .recipient.sent { opacity: .64; }
+  .recipient:hover { border-color: var(--border-strong); transform: translateY(-1px); }
+  .recipient.active {
+    border-color: var(--accent);
+    background: linear-gradient(180deg, rgba(245, 159, 0, .10), rgba(245, 159, 0, .04));
+  }
+  .recipient.picked {
+    border-color: rgba(245, 159, 0, .65);
+    box-shadow: 0 6px 18px rgba(245, 159, 0, .14);
+  }
+  .recipient.picked.active { border-color: var(--accent); }
+  .recipient.sent { opacity: .6; }
+  .pick {
+    flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center;
+    width: 26px; height: 26px; margin-top: 2px; border-radius: 8px;
+    border: 1px solid var(--border); background: rgba(14, 22, 32, .6);
+    transition: border-color .15s, background .15s;
+  }
+  .pick:hover { border-color: var(--accent); }
+  .recipient.picked .pick { border-color: transparent; background: transparent; }
+  .pick input {
+    width: 16px; height: 16px; margin: 0; cursor: pointer; accent-color: var(--accent);
+  }
+  .pick input:disabled { cursor: not-allowed; }
+  .recipient-body { flex: 1; min-width: 0; }
   .recipient-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
   .recipient-title { font-size: 13px; font-weight: 700; line-height: 1.3; }
   .recipient-email { color: var(--accent-2); font-size: 12px; margin-top: 4px; word-break: break-all; }
@@ -168,25 +276,42 @@
   }
   .recipient-search { margin-bottom: 8px; }
   .batch-box {
-    margin-bottom: 9px; padding: 9px; border: 1px solid var(--border);
-    border-radius: 9px; background: var(--panel-2);
+    margin-bottom: 9px; padding: 10px; border: 1px solid var(--border);
+    border-radius: 12px; background: var(--field);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .03);
   }
   .batch-box .hint { margin: 5px 0 0; }
   .batch-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
   .batch-head b { font-size: 12.5px; }
   .batch-head span { font-size: 11px; color: var(--muted); }
-  .batch-controls { display: flex; gap: 5px; align-items: center; flex-wrap: wrap; margin-top: 7px; }
+  .picked-chip {
+    display: inline-flex; align-items: center; gap: 5px; border-radius: 999px;
+    padding: 1.5px 8px; font-size: 10.5px; font-weight: 700; color: #1b1206;
+    background: linear-gradient(180deg, var(--accent-2), var(--accent));
+  }
+  .picked-chip.zero { color: var(--muted); background: transparent; border: 1px solid var(--border); font-weight: 500; }
+  .batch-controls { display: flex; gap: 5px; align-items: center; flex-wrap: wrap; margin-top: 8px; }
   .batch-controls input[type=number] { width: 74px; padding: 6px 8px; }
   .batch-controls button.primary { margin-left: auto; padding: 8px 12px; }
   .batch-progress { margin-top: 9px; }
   .progress-track {
-    height: 8px; border-radius: 999px; background: #0c141c;
-    border: 1px solid var(--border); overflow: hidden;
+    height: 8px; border-radius: 999px; background: #0a1118;
+    border: 1px solid rgba(148, 180, 205, .14); overflow: hidden;
   }
   .progress-fill {
-    height: 100%; width: 0;
-    background: linear-gradient(90deg, var(--accent-2), var(--accent));
+    height: 100%; width: 0; position: relative;
+    background: linear-gradient(90deg, var(--accent), #ffd43b);
     transition: width .25s;
+  }
+  .progress-fill::after {
+    content: ""; position: absolute; inset: 0;
+    background: linear-gradient(110deg, transparent 30%, rgba(255, 255, 255, .35) 50%, transparent 70%);
+    background-size: 200% 100%;
+    animation: shimmer 1.8s linear infinite;
+  }
+  @keyframes shimmer {
+    from { background-position: 200% 0; }
+    to { background-position: -200% 0; }
   }
   .batch-status { font-size: 11.5px; color: var(--muted); margin-top: 5px; line-height: 1.4; }
   .batch-status.error { color: #ff8787; }
@@ -242,11 +367,16 @@
   .modal {
     position: fixed; inset: 0; z-index: 2000; display: flex; align-items: center;
     justify-content: center; padding: 20px; background: rgba(5, 10, 15, .72);
-    backdrop-filter: blur(3px);
+    backdrop-filter: blur(5px);
   }
   .modal-card {
-    width: min(540px, 100%); background: var(--panel); border: 1px solid #4a6175;
-    border-radius: 14px; padding: 20px; box-shadow: 0 22px 70px rgba(0,0,0,.55);
+    width: min(540px, 100%); background: rgba(23, 34, 45, .97); border: 1px solid var(--border-strong);
+    border-radius: 16px; padding: 20px; box-shadow: 0 22px 70px rgba(0,0,0,.55);
+    animation: pop .18s ease;
+  }
+  @keyframes pop {
+    from { opacity: 0; transform: translateY(10px) scale(.98); }
+    to { opacity: 1; transform: none; }
   }
   .modal-card h3 { margin: 0 0 7px; font-size: 18px; }
   .modal-card p { color: var(--muted); font-size: 12.5px; line-height: 1.5; margin: 0 0 13px; }
@@ -267,10 +397,10 @@
   #toast {
     position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%) translateY(20px);
     z-index: 3000; min-width: min(520px, calc(100vw - 40px)); max-width: 760px;
-    padding: 11px 15px; border-radius: 10px; border: 1px solid #2b6b40;
-    background: #15301f; color: #d3f9d8; font-size: 12.5px; line-height: 1.4;
+    padding: 11px 15px; border-radius: 12px; border: 1px solid #2b6b40;
+    background: rgba(21, 48, 31, .96); color: #d3f9d8; font-size: 12.5px; line-height: 1.4;
     box-shadow: 0 12px 34px rgba(0,0,0,.4); opacity: 0; pointer-events: none;
-    transition: .2s opacity, .2s transform;
+    transition: .2s opacity, .2s transform; backdrop-filter: blur(8px);
   }
   #toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
   #toast.error { border-color: #7a2b2b; background: #341717; color: #ffc9c9; }
@@ -302,15 +432,17 @@
   <aside class="panel">
     <section class="section">
       <div class="section-title">
-        <h3>Отчёт</h3>
-        <span id="report-modified"></span>
+        <h3>Отчёт по городу</h3>
+        <button class="small ghost" id="refresh-reports" type="button" title="Обновить список отчётов">↻ Обновить</button>
       </div>
-      <div class="report-row">
-        <select id="report" aria-label="Excel-отчёт"></select>
-        <button class="small" id="refresh-reports" type="button" title="Обновить список отчётов">↻</button>
-      </div>
+      <button type="button" class="report-card" id="report-card" hidden>
+        <div class="r-city"><span class="pin">📍</span><span id="report-city">Отчёт не выбран</span></div>
+        <div class="r-path" id="report-path"></div>
+        <div class="r-chips" id="report-chips"></div>
+      </button>
+      <div class="report-grid" id="report-grid" hidden></div>
       <div class="stats" id="stats"></div>
-      <p class="hint" id="report-hint">Выберите отчёт, созданный на вкладке «Поиск заведений».</p>
+      <p class="hint" id="report-hint">Каждый отчёт — отдельный город. Нажмите на карточку, чтобы выбрать другой.</p>
     </section>
 
     <section class="section">
@@ -415,6 +547,10 @@
         </div>
         <button type="button" id="test-smtp">Проверить SMTP</button>
       </div>
+      <div class="checks" style="margin-top:9px">
+        <label><input type="checkbox" id="ignore-limit">
+          Отправлять <b>сверх дневного лимита</b> (лимит на сегодня не действует)</label>
+      </div>
       <p class="hint">Пауза снижает риск, что почтовый сервис заблокирует массовую
         отправку. Для пачки из 50 писем с паузой 30 секунд отправка займёт около
         25 минут и продолжится в фоне — страницу можно не закрывать.</p>
@@ -463,15 +599,19 @@
           <b>Отправка пачкой</b>
           <span id="batch-available"></span>
         </div>
-        <p class="hint">Каждое письмо персонализируется отдельно: название заведения,
-          тема и источник подставляются для каждого получателя.</p>
+        <p class="hint">Отмечайте галочками тех, кому отправить. Каждое письмо
+          персонализируется отдельно: название заведения, тема и источник
+          подставляются для каждого получателя. Кнопки ниже отмечают первые N
+          по потенциалу чаевых.</p>
         <div class="batch-controls">
+          <span class="picked-chip zero" id="picked-chip">Выбрано: 0</span>
           <button type="button" class="small batch-preset" data-count="5">5</button>
           <button type="button" class="small batch-preset" data-count="10">10</button>
           <button type="button" class="small batch-preset" data-count="50">50</button>
           <button type="button" class="small batch-preset" data-count="all">Все</button>
           <input id="batch-count" type="number" min="1" max="1000" value="5"
-                 aria-label="Сколько писем отправить за раз">
+                 aria-label="Сколько получателей отметить">
+          <button type="button" class="small ghost" id="clear-picks">Снять</button>
           <button type="button" class="primary" id="batch-send">Отправить пачкой</button>
         </div>
         <div class="batch-progress" id="batch-progress" hidden>
@@ -539,8 +679,9 @@
       <span class="badge orange">Дневной лимит: <b id="batch-limit"></b></span>
     </div>
     <div class="batch-list" id="batch-list"></div>
-    <div class="modal-warning">Уже отправленные адреса будут пропущены, дневной
-      лимит соблюдается. Пауза между письмами задаётся в настройках SMTP.</div>
+    <div class="modal-warning">Уже отправленные адреса будут пропущены. Дневной лимит
+      действует, если не включена галочка «Отправлять сверх дневного лимита».
+      Пауза между письмами задаётся в настройках SMTP.</div>
     <div class="modal-error" id="batch-error"></div>
     <div class="modal-actions">
       <button type="button" class="ghost" id="batch-cancel">Отмена</button>
@@ -556,11 +697,14 @@
   const state = {
     settings: null,
     reports: [],
+    reportPath: '',
+    gridOpen: false,
+    selected: new Set(),
     recipients: [],
     current: null,
     preview: null,
     previewSeq: 0,
-    daily: { today: 0, limit: 50, remaining: 50 },
+    daily: { today: 0, limit: 50, remaining: 50, ignored: false },
     filter: '',
     tipsOnly: false,
     minTip: 70,
@@ -575,9 +719,12 @@
   let desiredReport = new URLSearchParams(window.location.search).get('report') || '';
 
   const els = {
-    report: $('report'),
+    reportCard: $('report-card'),
+    reportCity: $('report-city'),
+    reportPathEl: $('report-path'),
+    reportChips: $('report-chips'),
+    reportGrid: $('report-grid'),
     reportHint: $('report-hint'),
-    reportModified: $('report-modified'),
     refreshReports: $('refresh-reports'),
     stats: $('stats'),
     subject: $('subject'),
@@ -603,6 +750,7 @@
     passwordHint: $('password-hint'),
     dailyLimit: $('daily-limit'),
     delay: $('delay'),
+    ignoreLimit: $('ignore-limit'),
     testSmtp: $('test-smtp'),
     resume: $('resume'),
     resumeFile: $('resume-file'),
@@ -622,6 +770,8 @@
     recipientsHint: $('recipients-hint'),
     recipientList: $('recipient-list'),
     batchAvailable: $('batch-available'),
+    pickedChip: $('picked-chip'),
+    clearPicks: $('clear-picks'),
     batchCount: $('batch-count'),
     batchSend: $('batch-send'),
     batchProgress: $('batch-progress'),
@@ -691,9 +841,13 @@
     return data;
   }
 
+  function currentReport() {
+    return state.reportPath || desiredReport || '';
+  }
+
   function configFromForm() {
     return {
-      report: els.report.value,
+      report: currentReport(),
       letter: els.letter.value,
       subject: els.subject.value,
       from_email: els.fromEmail.value.trim(),
@@ -708,6 +862,7 @@
       smtp_starttls: els.smtpStarttls.checked,
       remember_password: els.rememberPassword.checked,
       daily_limit: Number(els.dailyLimit.value || 50),
+      ignore_daily_limit: els.ignoreLimit.checked,
       delay: Number(els.delay.value || 0),
       resume: els.resume.value.trim(),
       attach_resume: els.attachResume.checked,
@@ -726,6 +881,7 @@
     els.smtpStarttls.checked = !!settings.smtp_starttls;
     els.rememberPassword.checked = !!settings.remember_password;
     els.dailyLimit.value = settings.daily_limit || 50;
+    els.ignoreLimit.checked = !!settings.ignore_daily_limit;
     els.delay.value = Number.isFinite(Number(settings.delay)) ? settings.delay : 30;
     els.subject.value = settings.subject || '';
     els.letter.value = settings.letter || '';
@@ -764,52 +920,97 @@
     els.resume.title = path;
   }
 
+  function reportLabel(report) {
+    return (report && (report.city || report.folder)) || 'Отчёт';
+  }
+
+  function renderReportCard() {
+    const report = state.reports.find((item) => item.path === state.reportPath);
+    if (!report) {
+      if (!state.reportPath) {
+        els.reportCard.hidden = true;
+        return;
+      }
+      els.reportCard.hidden = false;
+      els.reportCity.textContent = 'Выбранный отчёт';
+      els.reportPathEl.textContent = state.reportPath;
+      els.reportChips.innerHTML = '';
+      return;
+    }
+    els.reportCard.hidden = false;
+    els.reportCity.textContent = reportLabel(report);
+    els.reportPathEl.textContent = report.path;
+    const chips = [];
+    if (report.venues) chips.push(`<span>${esc(report.venues)} заведений</span>`);
+    if (report.provider) chips.push(`<span class="dim">${esc(report.provider)}</span>`);
+    if (report.queries && report.queries.length > 1) {
+      chips.push(`<span class="dim">запросов: ${esc(String(report.queries.length))}</span>`);
+    }
+    chips.push(`<span class="dim">${esc(report.modified)}</span>`);
+    els.reportChips.innerHTML = chips.join('');
+  }
+
+  function renderReportGrid() {
+    if (!state.reports.length) {
+      els.reportGrid.innerHTML =
+        '<div class="empty">Отчётов пока нет.<br>Запустите поиск заведений — затем вернитесь сюда.</div>';
+      els.reportGrid.hidden = false;
+      els.reportCard.hidden = true;
+      return;
+    }
+    els.reportGrid.hidden = !state.gridOpen;
+    els.reportGrid.innerHTML = state.reports.map((report) => `
+      <button type="button" class="report-item${report.path === state.reportPath ? ' selected' : ''}"
+              data-path="${esc(report.path)}">
+        <div class="r-city">📍 ${esc(reportLabel(report))}</div>
+        <div class="r-path">${esc(report.path)}</div>
+        <div class="r-chips">
+          ${report.venues ? `<span>${esc(report.venues)} заведений</span>` : ''}
+          ${report.provider ? `<span class="hot">${esc(report.provider)}</span>` : ''}
+          <span>${esc(report.modified)}</span>
+        </div>
+      </button>`).join('');
+  }
+
+  function setGridOpen(open) {
+    state.gridOpen = !!open;
+    els.reportGrid.hidden = !state.gridOpen;
+  }
+
   function fillReports(reports) {
-    const current = els.report.value || desiredReport;
-    els.report.innerHTML = '';
-    const items = Array.isArray(reports) ? reports : [];
-    if (!items.length) {
-      const option = document.createElement('option');
-      option.value = '';
-      option.textContent = 'Отчётов пока нет';
-      els.report.appendChild(option);
+    state.reports = Array.isArray(reports) ? reports : [];
+    if (!state.reports.length) {
+      state.reportPath = '';
+      els.reportCard.hidden = true;
+      renderReportGrid();
       els.reportHint.textContent = 'Сначала запустите поиск заведений — затем вернитесь сюда.';
       return;
     }
-    items.forEach((report) => {
-      const option = document.createElement('option');
-      option.value = report.path;
-      option.textContent = `${report.path} · ${report.modified}`;
-      els.report.appendChild(option);
-    });
-    const wanted = current || desiredReport || items[0].path;
-    if (wanted) {
-      if (Array.from(els.report.options).some((option) => option.value === wanted)) {
-        els.report.value = wanted;
-      } else if (desiredReport) {
-        const option = document.createElement('option');
-        option.value = desiredReport;
-        option.textContent = desiredReport;
-        els.report.appendChild(option);
-        els.report.value = desiredReport;
-      }
+    const known = state.reports.some((item) => item.path === state.reportPath);
+    if (!known) {
+      const wanted = state.reportPath || desiredReport;
+      const match =
+        state.reports.find((item) => item.path === wanted)
+        || (desiredReport
+          ? state.reports.find((item) => item.path === desiredReport)
+          : null)
+        || state.reports[0];
+      state.reportPath = match ? match.path : '';
     }
-    if (!els.report.value) els.report.value = items[0].path;
-    const selected = items.find((item) => item.path === els.report.value);
-    els.reportModified.textContent = selected ? selected.modified : '';
-    els.reportHint.textContent = 'Отчёт читается только для выбора получателей. Журнал отправок хранится отдельно.';
+    renderReportCard();
+    renderReportGrid();
+    els.reportHint.textContent = 'Каждый отчёт — отдельный город. Журнал отправок хранится отдельно.';
   }
 
   function reportOption(path) {
     if (!path) return;
     desiredReport = path;
-    if (!Array.from(els.report.options).some((option) => option.value === path)) {
-      const option = document.createElement('option');
-      option.value = path;
-      option.textContent = path;
-      els.report.appendChild(option);
+    if (state.reportPath !== path) {
+      state.reportPath = path;
+      state.selected.clear();
+      renderReportCard();
+      renderReportGrid();
     }
-    els.report.value = path;
   }
 
   async function loadSettings() {
@@ -833,18 +1034,23 @@
       today: Number(data.sent_today || 0),
       limit: Number(data.daily_limit || 50),
       remaining: Number(data.daily_remaining ?? 50),
+      ignored: !!data.ignore_daily_limit,
     };
+    const limitLabel = state.daily.ignored ? '∞' : state.daily.limit;
     els.stats.innerHTML = [
       stat(data.stats.total, 'заведений в отчёте'),
       stat(data.stats.with_email, 'с e-mail'),
       stat(data.stats.selected, 'уникальных адресов'),
-      stat(`${data.sent_today} / ${data.daily_limit}`, 'отправлено сегодня', true),
+      stat(`${data.sent_today} / ${limitLabel}`, 'отправлено сегодня', true),
     ].join('');
     const parts = ['Сортировка: от максимального потенциала чаевых к минимальному.'];
     if (data.stats.without_email) parts.push(`Без e-mail: ${data.stats.without_email}.`);
     if (data.stats.guessed) parts.push(`Догадок пропущено: ${data.stats.guessed}.`);
     if (data.stats.low_tips) parts.push(`Отфильтровано по чаевым: ${data.stats.low_tips}.`);
-    parts.push(`Сегодня: ${data.sent_today}/${data.daily_limit}.`);
+    if (data.stats.junk) parts.push(`Скрыт мусор из названий: ${data.stats.junk}.`);
+    parts.push(state.daily.ignored
+      ? `Сегодня: ${state.daily.today} · дневной лимит отключён.`
+      : `Сегодня: ${data.sent_today}/${limitLabel}.`);
     els.recipientsHint.textContent = parts.join(' ');
   }
 
@@ -860,22 +1066,45 @@
     return filteredRecipients().filter((item) => !item.sent);
   }
 
+  function pickedTargets() {
+    return batchCandidates().filter((item) => state.selected.has(item.email));
+  }
+
+  function dailyRoom() {
+    if (state.daily.ignored) return Number.MAX_SAFE_INTEGER;
+    return Math.max(0, state.daily.remaining);
+  }
+
   function requestedBatchCount() {
     const count = Math.floor(Number(els.batchCount.value || 1));
     return Math.max(1, Number.isFinite(count) ? count : 1);
   }
 
+  function pickFirst(count) {
+    const candidates = batchCandidates();
+    const take = Math.min(candidates.length, dailyRoom(), Math.max(1, count));
+    state.selected = new Set(candidates.slice(0, take).map((item) => item.email));
+    renderRecipients();
+    updateBatchAvailability();
+  }
+
   function batchTargets() {
+    const picked = pickedTargets();
+    if (picked.length) return picked;
     const available = batchCandidates();
-    const room = Math.max(0, state.daily.remaining);
-    const count = Math.min(available.length, room, requestedBatchCount());
+    const count = Math.min(available.length, dailyRoom(), requestedBatchCount());
     return available.slice(0, count);
   }
 
   function updateBatchAvailability() {
     const available = batchCandidates().length;
-    const room = Math.max(0, state.daily.remaining);
-    els.batchAvailable.textContent = `${available} готовы · осталось сегодня ${room}`;
+    const room = dailyRoom();
+    const picked = pickedTargets().length;
+    els.batchAvailable.textContent = state.daily.ignored
+      ? `${available} готовы · лимит отключён`
+      : `${available} готовы · осталось сегодня ${room}`;
+    els.pickedChip.textContent = `Выбрано: ${picked}`;
+    els.pickedChip.classList.toggle('zero', picked === 0);
     els.batchSend.disabled = state.batchRunning || available <= 0 || room <= 0;
   }
 
@@ -910,6 +1139,11 @@
     if (!targets.length) {
       toast('Нет получателей для отправки: все уже отправлены или лимит исчерпан.', true);
       return;
+    }
+    // If nothing is checked yet, check the first N so the confirmation modal
+    // always matches what the user sees in the list.
+    if (!pickedTargets().length) {
+      pickFirst(targets.length);
     }
     els.batchTotal.textContent = String(targets.length);
     els.batchLimit.textContent = `${state.daily.today} / ${state.daily.limit}, осталось ${state.daily.remaining}`;
@@ -1059,6 +1293,7 @@
     }
     els.recipientList.innerHTML = items.map((item) => {
       const active = state.current && state.current.email === item.email;
+      const picked = state.selected.has(item.email);
       const badges = [];
       if (item.sent) {
         badges.push(`<span class="badge green">Отправлено${item.sent_at ? ' · ' + esc(item.sent_at) : ''}</span>`);
@@ -1070,24 +1305,32 @@
         const tipClass = item.tip_potential >= 70 ? 'green' : item.tip_potential >= 50 ? 'blue' : 'orange';
         badges.push(`<span class="badge ${tipClass}" title="${esc(item.tip_reason || '')}">Чаевые: ${esc(item.tip_label)} ${esc(String(item.tip_potential ?? ''))}</span>`);
       }
-      if (item.eligible && state.daily.remaining <= 0) {
+      if (item.eligible && !state.daily.ignored && state.daily.remaining <= 0) {
         badges.push('<span class="badge red">Лимит дня</span>');
       }
       return `
-        <button type="button" class="recipient${active ? ' active' : ''}${item.sent ? ' sent' : ''}" data-email="${esc(item.email)}">
-          <div class="recipient-top">
-            <span class="recipient-title">${esc(item.title)}</span>
-            <span class="badge ${item.chain ? 'orange' : 'blue'}">${esc(item.chain || item.source_label || 'e-mail')}</span>
+        <div class="recipient${active ? ' active' : ''}${item.sent ? ' sent' : ''}${picked ? ' picked' : ''}"
+             data-email="${esc(item.email)}" role="button" tabindex="0">
+          <span class="pick">
+            <input type="checkbox" class="pick-box" data-email="${esc(item.email)}"
+                   ${picked ? 'checked' : ''} ${item.sent ? 'disabled' : ''}
+                   aria-label="Отправить письму: ${esc(item.title)}">
+          </span>
+          <div class="recipient-body">
+            <div class="recipient-top">
+              <span class="recipient-title">${esc(item.title)}</span>
+              <span class="badge ${item.chain ? 'orange' : 'blue'}">${esc(item.chain || item.source_label || 'e-mail')}</span>
+            </div>
+            <div class="recipient-email">${esc(item.email)}</div>
+            <div class="recipient-meta">${esc(item.source_label || '')}${item.address ? ' · ' + esc(item.address) : ''}</div>
+            <div class="badges">${badges.join('')}</div>
           </div>
-          <div class="recipient-email">${esc(item.email)}</div>
-          <div class="recipient-meta">${esc(item.source_label || '')}${item.address ? ' · ' + esc(item.address) : ''}</div>
-          <div class="badges">${badges.join('')}</div>
-        </button>`;
+        </div>`;
     }).join('');
   }
 
   async function loadRecipients() {
-    const report = els.report.value || desiredReport;
+    const report = currentReport();
     if (!report) {
       state.recipients = [];
       renderRecipients();
@@ -1106,6 +1349,10 @@
       }
       const data = await fetchJson('/api/send/recipients?' + params.toString());
       state.recipients = data.recipients || [];
+      state.selected = new Set([...state.selected].filter((email) => {
+        const item = state.recipients.find((entry) => entry.email === email);
+        return item && !item.sent;
+      }));
       renderStats(data);
       const stillThere = state.current
         ? state.recipients.find((item) => item.email === state.current.email)
@@ -1304,7 +1551,8 @@
   function updateDailyStat() {
     const dailyStat = els.stats.querySelectorAll('.stat')[3];
     if (dailyStat) {
-      dailyStat.innerHTML = `<b>${state.daily.today} / ${state.daily.limit}</b>отправлено сегодня`;
+      const label = state.daily.ignored ? '∞' : state.daily.limit;
+      dailyStat.innerHTML = `<b>${state.daily.today} / ${label}</b>отправлено сегодня`;
     }
   }
 
@@ -1458,6 +1706,7 @@
       });
       const updated = data.recipient;
       state.recipients = state.recipients.map((item) => item.email === updated.email ? updated : item);
+      state.selected.delete(updated.email);
       state.daily.today = Number(data.sent_today || state.daily.today + 1);
       state.daily.remaining = Math.max(0, state.daily.limit - state.daily.today);
       state.current = updated;
@@ -1480,16 +1729,22 @@
   }
 
   function bind() {
-    els.report.addEventListener('change', () => {
-      desiredReport = els.report.value;
-      loadRecipients();
+    els.reportCard.addEventListener('click', () => setGridOpen(!state.gridOpen));
+    els.reportGrid.addEventListener('click', (event) => {
+      const item = event.target.closest('.report-item');
+      if (!item) return;
+      const path = item.dataset.path || '';
+      setGridOpen(false);
+      if (path && path !== state.reportPath) {
+        reportOption(path);
+        loadRecipients();
+      }
     });
     els.refreshReports.addEventListener('click', async () => {
       try {
         const data = await fetchJson('/api/send/reports');
-        state.reports = data.reports || [];
-        fillReports(state.reports);
-        if (els.report.value) await loadRecipients();
+        fillReports(data.reports || []);
+        if (currentReport()) await loadRecipients();
       } catch (error) { toast(error.message, true); }
     });
     els.recipientSearch.addEventListener('input', () => {
@@ -1499,19 +1754,38 @@
     els.tipsOnly.addEventListener('change', () => loadRecipients());
     els.minTip.addEventListener('change', () => loadRecipients());
     els.recipientList.addEventListener('click', (event) => {
-      const button = event.target.closest('.recipient');
-      if (!button) return;
-      const item = state.recipients.find((entry) => entry.email === button.dataset.email);
+      if (event.target.closest('.pick-box')) return;
+      const row = event.target.closest('.recipient');
+      if (!row) return;
+      const item = state.recipients.find((entry) => entry.email === row.dataset.email);
       if (item) selectRecipient(item, true);
+    });
+    els.recipientList.addEventListener('change', (event) => {
+      const box = event.target.closest('.pick-box');
+      if (!box) return;
+      const email = box.dataset.email;
+      if (box.checked) state.selected.add(email);
+      else state.selected.delete(email);
+      const row = box.closest('.recipient');
+      if (row) row.classList.toggle('picked', box.checked);
+      updateBatchAvailability();
     });
     document.querySelectorAll('.batch-preset').forEach((button) => {
       button.addEventListener('click', () => {
         const raw = button.dataset.count;
         const available = batchCandidates().length;
-        const room = Math.max(0, state.daily.remaining);
-        const value = raw === 'all' ? Math.max(1, Math.min(available, room)) : Number(raw);
+        const room = dailyRoom();
+        const value = raw === 'all'
+          ? Math.max(1, Math.min(available, room))
+          : Math.max(1, Math.min(Number(raw) || 1, available, room));
         els.batchCount.value = String(value);
+        pickFirst(value);
       });
+    });
+    els.clearPicks.addEventListener('click', () => {
+      state.selected.clear();
+      renderRecipients();
+      updateBatchAvailability();
     });
     els.batchSend.addEventListener('click', openBatchConfirm);
     els.batchCancel.addEventListener('click', closeBatchConfirm);
@@ -1541,6 +1815,13 @@
       });
       schedulePreview();
     });
+    const refreshAfterLimitChange = async () => {
+      if (state.saving) return;
+      const saved = await saveSettings(true);
+      if (saved) await loadRecipients();
+    };
+    els.ignoreLimit.addEventListener('change', refreshAfterLimitChange);
+    els.dailyLimit.addEventListener('change', refreshAfterLimitChange);
     els.attachResume.addEventListener('change', schedulePreview);
     els.letter.addEventListener('keydown', (event) => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'b') {

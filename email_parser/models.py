@@ -136,6 +136,50 @@ LOW_VALUE_LOCALS = frozenset(
     }
 )
 
+# Map listings sometimes carry marketing spam instead of a venue name, e.g.
+# ``LOCATION!Getaway`` or ``cozy place block from everything!Free ice cream,
+# espresso drinks``.  A real restaurant almost never has an exclamation mark,
+# a URL or one of these filler phrases in its name.
+JUNK_TITLE_PHRASES = (
+    "block from everything",
+    "cozy place block",
+    "free ice cream",
+    "location!",
+    "walk ins welcome",
+    "apply inside",
+    "under new management",
+    "grand opening",
+)
+
+JUNK_GENERIC_TITLES = frozenset(
+    {
+        "", "unnamed", "unknown", "n/a", "none", "location", "place", "spot",
+        "restaurant", "cafe", "café", "coffee", "food", "food service",
+        "fast food", "dining", "kitchen", "store", "shop", "bar", "grill",
+    }
+)
+
+
+def is_junk_title(title: str) -> bool:
+    """True for map/search spam that is not a real venue name.
+
+    Catches listings like ``LOCATION!Getaway`` or ``cozy place block from
+    everything!Free ice cream, espresso drinks`` while keeping ordinary names
+    such as ``Mack's Pizza`` or ``Dogtooth Bar & Grill``.
+    """
+    name = (title or "").strip()
+    if not name:
+        return True
+    lowered = name.lower()
+    compact = " ".join(lowered.split())
+    if compact in JUNK_GENERIC_TITLES:
+        return True
+    if "!" in name:
+        return True
+    if "@" in name or "http://" in lowered or "https://" in lowered or "www." in lowered:
+        return True
+    return any(phrase in lowered for phrase in JUNK_TITLE_PHRASES)
+
 
 def email_domain(email: str) -> str:
     return (email or "").rpartition("@")[2].strip().lower()

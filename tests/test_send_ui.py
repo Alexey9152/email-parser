@@ -5,7 +5,7 @@ from __future__ import annotations
 import time
 from io import BytesIO
 
-from email_parser.config import Settings
+from email_parser.config import NO_DAILY_LIMIT, Settings
 from email_parser.exporter import save_results_xlsx
 from email_parser.mailer import load_sent_log, save_sent_log
 from email_parser.mailer_state import load_state, sent_log_path
@@ -328,3 +328,82 @@ def test_batch_send_is_confirmed_personalized_and_logged(tmp_path, monkeypatch):
     listing = client.get("/api/send/recipients").get_json()
     assert listing["sent_today"] == 2
     assert all(item["sent"] for item in listing["recipients"])
+
+
+def test_junk_titles_are_hidden_from_recipients(tmp_path):
+    _settings, app = _app(tmp_path)
+    report = tmp_path / "ui-test" / "final_contacts.xlsx"
+    junk = ContactResult(
+        title="LOCATION!Getaway",
+        emails=["hello@getaway.example"],
+        email_sources={"hello@getaway.example": SOURCE_FB_PAGE},
+        status=STATUS_FB,
+    )
+    save_results_xlsx(report, [junk, _contact()])
+    client = app.test_client()
+
+    listing = client.get("/api/send/recipients").get_json()
+    titles = [item["title"] for item in listing["recipients"]]
+    assert titles == ["Coastal Salt"]
+    assert listing["stats"]["junk"] == 1
+    assert listing["stats"]["total"] == 2
+
+
+def test_reports_listing_shows_city_and_venues(tmp_path):
+    _settings, app = _app(tmp_path)
+    other_dir = tmp_path / "wildwood"
+    other_dir.mkdir()
+    save_results_xlsx(
+        other_dir / "final_contacts.xlsx",
+        [_contact()],
+        meta={
+            "query": "Wildwood, NJ",
+            "queries": ["Wildwood, NJ"],
+            "provider": "playwright",
+        },
+    )
+    client = app.test_client()
+
+    reports = client.get("/api/send/reports").get_json()["reports"]
+    assert reports
+    wildwood = next(report for report in reports if report["folder"] == "wildwood")
+    assert wildwood["city"] == "Wildwood, NJ"
+    assert wildwood["venues"] == 1
+    assert wildwood["provider"] == "playwright"
+    assert wildwood["modified"]
+
+
+def test_ignore_daily_limit_removes_the_cap(tmp_path, monkeypatch):
+    settings, app = _app(tmp_path)
+    client = app.test_client()
+    config = {**_base_config(), "ignore_daily_limit": True, "daily_limit": 1}
+    client.post("/api/send/settings", json=config)
+
+    listing = client.get("/api/send/recipients").get_json()
+    assert listing["ignore_daily_limit"] is True
+    assert listing["daily_remaining"] >= NO_DAILY_LIMIT - 10
+
+    captured = {}
+
+    def fake_send_one(row, **kwargs):
+        captured.update(kwargs)
+        entry = {
+            "restaurant": row.title,
+            "subject": "Work & Travel application — Coastal Salt",
+            "sent_at": "2026-12-10T18:00:00",
+            "status": "sent",
+        }
+        save_sent_log(sent_log_path(settings), {row.primary_email: entry})
+        return {
+            "email": row.primary_email,
+            "entry": entry,
+            "sent_today": 1,
+        }
+
+    monkeypatch.setattr("email_parser.webui.send_one", fake_send_one)
+    response = client.post(
+        "/api/send/send",
+        json={**config, "email": "manager@coastalsaltoc.com", "confirm": True},
+    )
+    assert response.status_code == 200, response.get_json()
+    assert captured["daily_limit"] == NO_DAILY_LIMIT

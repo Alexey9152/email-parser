@@ -8,9 +8,28 @@ from email_parser.models import (
     SOURCE_SITE,
     ContactResult,
     is_hiring_email,
+    is_junk_title,
     rank_emails,
     score_email,
 )
+
+
+def test_map_spam_titles_are_junk():
+    assert is_junk_title("LOCATION!Getaway")
+    assert is_junk_title(
+        "cozy place block from everything!Free ice cream,espresso drinks"
+    )
+    assert is_junk_title("")
+    assert is_junk_title("Unnamed")
+    assert is_junk_title("Contact us at https://joes.com")
+
+
+def test_real_venue_names_are_not_junk():
+    assert not is_junk_title("Mack's Pizza")
+    assert not is_junk_title("Dogtooth Bar & Grill")
+    assert not is_junk_title("Doo Wop Diner #2")
+    assert not is_junk_title("Alfe's Restaurant")
+    assert not is_junk_title("MudHen Brewing Company")
 
 
 def test_manager_beats_generic_info_even_when_info_is_first():

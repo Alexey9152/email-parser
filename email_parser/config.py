@@ -37,11 +37,16 @@ def _env_bool(name: str, default: bool) -> bool:
     return raw not in {"0", "false", "no", "off"}
 
 
+# Effective daily cap when the user ticks "send above the daily limit" in the
+# /send UI.  Large on purpose: the sent log still blocks duplicate letters.
+NO_DAILY_LIMIT = 1_000_000
+
+
 @dataclass(slots=True)
 class Settings:
     """All knobs in one place. Values come from .env unless overridden."""
 
-    maps_provider: str = "osm"
+    maps_provider: str = "playwright"
     apify_token: str = ""
     apify_actor: str = "compass/crawler-google-places"
     apify_search_actor: str = "apify/google-search-scraper"
@@ -81,7 +86,7 @@ class Settings:
     @classmethod
     def from_env(cls) -> "Settings":
         settings = cls(
-            maps_provider=_env("MAPS_PROVIDER", "osm").lower(),
+            maps_provider=_env("MAPS_PROVIDER", "playwright").lower(),
             apify_token=_env("APIFY_TOKEN"),
             apify_actor=_env("APIFY_ACTOR", "compass/crawler-google-places"),
             apify_search_actor=_env("APIFY_SEARCH_ACTOR", "apify/google-search-scraper"),

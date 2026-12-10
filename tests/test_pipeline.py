@@ -37,6 +37,22 @@ def test_only_with_website_flag_restores_old_behaviour():
     assert [r.title for r in filter_restaurants(items, require_website=True)] == ["Good"]
 
 
+def test_drops_map_spam_titles_before_any_crawling():
+    items = [
+        venue("LOCATION!Getaway", "https://getaway.example"),
+        venue(
+            "cozy place block from everything!Free ice cream,espresso drinks",
+            "https://free.example",
+        ),
+        venue("Mack's Pizza", "https://mackspizza.com"),
+        venue("Dogtooth Bar & Grill", "https://dogtoothbar.com"),
+    ]
+    assert [r.title for r in filter_restaurants(items)] == [
+        "Mack's Pizza",
+        "Dogtooth Bar & Grill",
+    ]
+
+
 def test_aggregator_page_is_kept_as_facebook_hint():
     items = [
         venue("Yelp page", "https://www.yelp.com/biz/joes"),
@@ -197,3 +213,18 @@ def test_osm_email_is_used_without_website_or_search():
     assert results[0].primary_email_source == SOURCE_OSM
     assert results[0].status == "Found on OpenStreetMap"
     assert stats.from_osm == 1
+
+
+def test_enrich_restaurants_drops_junk_titles():
+    restaurants = [
+        Restaurant(title="LOCATION!Getaway", email="hello@getaway.example"),
+        Restaurant(title="Joe's Kiosk", email="owner@joeskiosk.com"),
+    ]
+    results, stats = enrich_restaurants(
+        Settings(http_workers=1),
+        restaurants,
+        use_search=False,
+        facebook_browser=False,
+    )
+    assert [row.title for row in results] == ["Joe's Kiosk"]
+    assert stats.filtered == 1

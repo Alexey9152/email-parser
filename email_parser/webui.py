@@ -20,7 +20,7 @@ from typing import Any
 from flask import Flask, jsonify, render_template, request, send_from_directory
 
 from .categories import CATEGORY_GROUPS, FOOD_CATEGORIES
-from .config import Settings
+from .config import NO_DAILY_LIMIT, Settings
 from .exporter import STATUS_LABELS, load_contacts
 from .mailer import (
     DEFAULT_SUBJECT,
@@ -48,7 +48,13 @@ from .mailer_state import (
     sent_log_path,
     settings_from_state,
 )
-from .models import SOURCE_GUESS, SOURCE_LABELS, STATUS_GUESS, ContactResult
+from .models import (
+    SOURCE_GUESS,
+    SOURCE_LABELS,
+    STATUS_GUESS,
+    ContactResult,
+    is_junk_title,
+)
 from .pipeline import run
 from .progress import ProgressTracker
 from .utils import parse_area
@@ -332,6 +338,13 @@ def _resume_for_state(settings: Settings, state: dict[str, Any]) -> Path | None:
     return resolve_file(settings, raw, suffixes=RESUME_SUFFIXES)
 
 
+def _daily_limit_for(state: dict[str, Any]) -> int:
+    """Daily cap for one send/batch, honoring the "above the limit" checkbox."""
+    if state.get("ignore_daily_limit"):
+        return NO_DAILY_LIMIT
+    return max(1, int(state.get("daily_limit") or 50))
+
+
 def _sent_display(entry: dict[str, Any] | None) -> str:
     if not entry:
         return ""
@@ -395,8 +408,12 @@ def _report_payload(
 ) -> dict[str, Any]:
     results = load_contacts(report_path)
     sent = load_sent_log(sent_log_path(settings))
+    # Old reports can still contain map spam such as "LOCATION!Getaway" —
+    # never offer those as letter recipients.
+    clean_results = [row for row in results if not is_junk_title(row.title or "")]
+    junk = len(results) - len(clean_results)
     recipients, skipped = select_recipients(
-        results,
+        clean_results,
         include_guessed=False,
         include_sent=True,
         sent=sent,
@@ -414,7 +431,10 @@ def _report_payload(
             continue
         filtered.append(row)
     today = sent_today(sent)
-    limit = max(1, int(state.get("daily_limit") or 50))
+    ignore_limit = bool(state.get("ignore_daily_limit"))
+    limit = (
+        NO_DAILY_LIMIT if ignore_limit else max(1, int(state.get("daily_limit") or 50))
+    )
     rows = [_recipient_payload(row, sent) for row in filtered]
     return {
         "report": display_path(report_path, settings),
@@ -426,6 +446,7 @@ def _report_payload(
         "sent_today": today,
         "daily_limit": limit,
         "daily_remaining": max(0, limit - today),
+        "ignore_daily_limit": ignore_limit,
         "min_tip_potential": min_tip,
         "tips_only": bool(min_tip > 0),
         "stats": {
@@ -438,6 +459,7 @@ def _report_payload(
             "already_sent": sum(1 for item in rows if item["sent"]),
             "chains": sum(1 for item in rows if item["chain"]),
             "low_tips": low_tips,
+            "junk": junk,
         },
         "recipients": rows,
     }
@@ -746,7 +768,7 @@ def create_app(settings: Settings | None = None) -> Flask:
                     subject_template=state_data["subject"],
                     resume_path=resume,
                     log_path=sent_log_path(settings),
-                    daily_limit=int(state_data.get("daily_limit") or 50),
+                    daily_limit=_daily_limit_for(state_data),
                 )
             except (FileNotFoundError, ValueError, RuntimeError) as exc:
                 return jsonify({"error": str(exc)}), 400
@@ -840,7 +862,7 @@ def create_app(settings: Settings | None = None) -> Flask:
             except (FileNotFoundError, ValueError, RuntimeError) as exc:
                 return jsonify({"error": str(exc)}), 400
 
-            daily_limit = max(1, int(state_data.get("daily_limit") or 50))
+            daily_limit = _daily_limit_for(state_data)
             try:
                 delay = max(0.0, min(600.0, float(state_data.get("delay") or 0)))
             except (TypeError, ValueError):

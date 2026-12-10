@@ -52,8 +52,8 @@ def build_parser() -> argparse.ArgumentParser:
         choices=("osm", "playwright", "apify", "outscraper"),
         default=None,
         help=(
-            "venue source (default: MAPS_PROVIDER from .env; osm = free "
-            "OpenStreetMap, playwright = free Google Maps, apify/outscraper = paid)"
+            "venue source (default: MAPS_PROVIDER from .env; playwright = free "
+            "Google Maps, osm = free OpenStreetMap fallback, apify/outscraper = paid)"
         ),
     )
     parser.add_argument("--input", type=Path, default=None, help="restaurants_list.json for --stage emails")

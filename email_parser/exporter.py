@@ -583,5 +583,66 @@ def load_contacts(path: str | Path) -> list[ContactResult]:
     raise ValueError(f"unsupported report format: {path.suffix} (use .xlsx or .json)")
 
 
+def load_report_meta(path: str | Path) -> dict[str, Any]:
+    """Lightweight report metadata for the /send report picker.
+
+    Reads only the ``Сводка`` sheet (xlsx) or the row list (json) so the picker
+    can show the city, venue count and date without loading every contact.
+    Never raises: a damaged report just yields an empty meta.
+    """
+    path = Path(path)
+    meta: dict[str, Any] = {
+        "queries": [],
+        "provider": "",
+        "generated": "",
+        "venues": 0,
+    }
+    try:
+        if path.suffix.lower() == ".xlsx":
+            from openpyxl import load_workbook
+
+            workbook = load_workbook(path, read_only=True, data_only=True)
+            try:
+                if "Сводка" in getattr(workbook, "sheetnames", []):
+                    sheet = workbook["Сводка"]
+                    values: dict[str, str] = {}
+                    for row in sheet.iter_rows(min_row=1, max_row=40, max_col=2, values_only=True):
+                        if not row:
+                            continue
+                        label = str(row[0] or "").strip()
+                        if label:
+                            values[label] = str(row[1] or "").strip()
+                    meta["queries"] = [
+                        query.strip()
+                        for query in (values.get("Запросы") or "").splitlines()
+                        if query.strip()
+                    ]
+                    meta["provider"] = values.get("Провайдер Maps", "")
+                    meta["generated"] = values.get("Сформирован", "")
+                    try:
+                        meta["venues"] = int(
+                            str(values.get("Заведений в отчёте") or "0").strip() or 0
+                        )
+                    except ValueError:
+                        meta["venues"] = 0
+            finally:
+                try:
+                    workbook.close()
+                except Exception:
+                    pass
+        elif path.suffix.lower() == ".json":
+            payload = json.loads(path.read_text(encoding="utf-8"))
+            rows = payload if isinstance(payload, list) else []
+            meta["venues"] = len(rows)
+            meta["queries"] = unique(
+                str(item.get("source_query") or "").strip()
+                for item in rows
+                if isinstance(item, dict) and str(item.get("source_query") or "").strip()
+            )
+    except (OSError, ValueError, RuntimeError):
+        return meta
+    return meta
+
+
 def rows_with_email(results: Iterable[ContactResult]) -> list[ContactResult]:
     return [row for row in results if row.emails]

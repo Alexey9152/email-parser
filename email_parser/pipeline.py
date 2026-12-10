@@ -46,6 +46,7 @@ from .models import (
     ContactResult,
     Restaurant,
     is_hiring_email,
+    is_junk_title,
 )
 from .progress import ProgressTracker
 from .serp import build_web_search
@@ -149,18 +150,24 @@ def filter_restaurants(
     limit: int | None = None,
     require_website: bool = False,
 ) -> list[Restaurant]:
-    """Drop duplicates but keep venues without a website.
+    """Drop duplicates and map spam but keep venues without a website.
 
     Venues without a site are exactly the ones whose address can only be found
-    on Facebook, so discarding them was hiding half of the city.
+    on Facebook, so discarding them was hiding half of the city.  Listings whose
+    "name" is marketing noise (``LOCATION!Getaway``, ``cozy place block from
+    everything!Free ice cream``) are dropped before any crawling happens.
     """
     cleaned: list[Restaurant] = []
     seen: set = set()
     seen_domains: set[str] = set()
+    junk = 0
 
     for item in items:
         title_key = " ".join((item.title or "").lower().split())
         if not title_key:
+            continue
+        if is_junk_title(item.title or ""):
+            junk += 1
             continue
 
         website = normalize_url(item.website)
@@ -199,6 +206,8 @@ def filter_restaurants(
         cleaned.append(item)
         if limit and len(cleaned) >= limit:
             break
+    if junk:
+        log.info("Dropped %d spam/junk venue names (map listings without a real name)", junk)
     return cleaned
 
 
@@ -352,6 +361,17 @@ def enrich_restaurants(
     stats = RunStats(filtered=len(restaurants))
     stats.without_site = sum(1 for restaurant in restaurants if not restaurant.website)
     started = time.time()
+    # Old venue lists (and some map cards) can still carry marketing noise as
+    # the "name"; never spend requests on those.
+    kept_restaurants = [r for r in restaurants if not is_junk_title(r.title or "")]
+    if len(kept_restaurants) != len(restaurants):
+        log.info(
+            "Dropped %d junk venue names before e-mail enrichment",
+            len(restaurants) - len(kept_restaurants),
+        )
+        restaurants = kept_restaurants
+        stats.filtered = len(restaurants)
+        stats.without_site = sum(1 for restaurant in restaurants if not restaurant.website)
     for restaurant in restaurants:
         if not restaurant.chain:
             restaurant.chain = detect_chain(restaurant.title, restaurant.website)

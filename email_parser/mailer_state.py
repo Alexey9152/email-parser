@@ -12,7 +12,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from .config import PROJECT_ROOT, Settings
+from .config import NO_DAILY_LIMIT, PROJECT_ROOT, Settings
+from .exporter import load_report_meta
 from .mailer import DEFAULT_SUBJECT, DEFAULT_TEMPLATE, DEFAULT_TEMPLATE_PATH
 
 STATE_FILENAME = "mailer_settings.json"
@@ -30,9 +31,33 @@ STR_FIELDS = (
     "resume",
     "subject",
 )
-BOOL_FIELDS = ("smtp_ssl", "smtp_starttls", "remember_password", "attach_resume")
+BOOL_FIELDS = (
+    "smtp_ssl",
+    "smtp_starttls",
+    "remember_password",
+    "attach_resume",
+    "ignore_daily_limit",
+)
 INT_FIELDS = ("smtp_port", "daily_limit")
 FLOAT_FIELDS = ("delay",)
+
+# Summary-sheet reads are cached by (path, mtime) so the /send page can show
+# the city and venue count of every report without re-opening each workbook.
+_REPORT_META_CACHE: dict[str, tuple[float, dict]] = {}
+
+
+def _cached_report_meta(path: Path) -> dict:
+    key = str(path)
+    try:
+        mtime = path.stat().st_mtime
+    except OSError:
+        return {}
+    cached = _REPORT_META_CACHE.get(key)
+    if cached and cached[0] == mtime:
+        return cached[1]
+    meta = load_report_meta(path)
+    _REPORT_META_CACHE[key] = (mtime, meta)
+    return meta
 
 
 def state_path(settings: Settings) -> Path:
@@ -92,6 +117,8 @@ def list_reports(settings: Settings) -> list[dict[str, Any]]:
             modified = datetime.fromtimestamp(path.stat().st_mtime)
             label = display_path(path, settings)
             parent = path.parent.name
+            meta = _cached_report_meta(path)
+            queries = [str(query) for query in (meta.get("queries") or []) if query]
             reports.append(
                 {
                     "path": label,
@@ -100,6 +127,11 @@ def list_reports(settings: Settings) -> list[dict[str, Any]]:
                     "name": path.name,
                     "modified": modified.strftime("%Y-%m-%d %H:%M"),
                     "size": path.stat().st_size,
+                    "city": queries[0] if queries else parent,
+                    "queries": queries[:12],
+                    "venues": int(meta.get("venues") or 0),
+                    "provider": str(meta.get("provider") or ""),
+                    "generated": str(meta.get("generated") or ""),
                 }
             )
         except OSError:
@@ -354,7 +386,10 @@ def settings_from_state(
     settings.mail_from_name = str(state.get("from_name") or "").strip()
     settings.mail_reply_to = str(state.get("reply_to") or "").strip()
     settings.mail_bcc = str(state.get("bcc") or "").strip()
-    settings.mail_daily_limit = _bounded_int(state.get("daily_limit"), 1, 1000, 50)
+    if _as_bool(state.get("ignore_daily_limit")):
+        settings.mail_daily_limit = NO_DAILY_LIMIT
+    else:
+        settings.mail_daily_limit = _bounded_int(state.get("daily_limit"), 1, 1000, 50)
     try:
         settings.mail_delay = max(0.0, float(state.get("delay") or 0))
     except (TypeError, ValueError):
