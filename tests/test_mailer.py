@@ -55,7 +55,7 @@ def test_message_mentions_restaurant_email_and_facebook_source():
     body = message.get_body(preferencelist=("plain",)).get_content()
 
     assert message["To"] == "manager@coastalsaltoc.com"
-    assert message["Subject"] == "Work & Travel application — Coastal Salt"
+    assert message["Subject"] == "Job application — Coastal Salt"
     assert "team at Coastal Salt" in body
     assert "I found this e-mail address on your Facebook page." in body
     assert "manager@coastalsaltoc.com" not in body
@@ -128,7 +128,7 @@ def test_send_one_updates_sent_log_and_blocks_duplicate(tmp_path, monkeypatch):
         row,
         settings=settings,
         template=DEFAULT_TEMPLATE,
-        subject_template="Work & Travel — {restaurant}",
+        subject_template="Job application — {restaurant}",
         resume_path=None,
         log_path=log_path,
         daily_limit=5,
@@ -147,7 +147,7 @@ def test_send_one_updates_sent_log_and_blocks_duplicate(tmp_path, monkeypatch):
             row,
             settings=settings,
             template=DEFAULT_TEMPLATE,
-            subject_template="Work & Travel — {restaurant}",
+            subject_template="Job application — {restaurant}",
             resume_path=None,
             log_path=log_path,
             daily_limit=5,
@@ -179,7 +179,7 @@ def test_send_batch_personalizes_every_message(tmp_path, monkeypatch):
         rows,
         settings=settings,
         template="Hello {restaurant},\n\n{found_note}",
-        subject_template="Work & Travel — {restaurant}",
+        subject_template="Job application — {restaurant}",
         resume_path=None,
         log_path=log_path,
         daily_limit=10,
@@ -196,8 +196,8 @@ def test_send_batch_personalizes_every_message(tmp_path, monkeypatch):
         "hello@bluefin.example",
     ]
     assert [message["Subject"] for message in server.messages] == [
-        "Work & Travel — Coastal Salt",
-        "Work & Travel — Blue Fin",
+        "Job application — Coastal Salt",
+        "Job application — Blue Fin",
     ]
     bodies = [
         message.get_body(preferencelist=("plain",)).get_content()
@@ -244,7 +244,7 @@ def test_send_batch_skips_sent_duplicates_and_respects_daily_limit(tmp_path, mon
         rows,
         settings=settings,
         template=DEFAULT_TEMPLATE,
-        subject_template="Work & Travel — {restaurant}",
+        subject_template="Job application — {restaurant}",
         resume_path=None,
         log_path=log_path,
         daily_limit=2,
@@ -291,7 +291,7 @@ def test_send_one_respects_daily_limit(tmp_path, monkeypatch):
             row,
             settings=settings,
             template=DEFAULT_TEMPLATE,
-            subject_template="Work & Travel — {restaurant}",
+            subject_template="Job application — {restaurant}",
             resume_path=None,
             log_path=log_path,
             daily_limit=1,

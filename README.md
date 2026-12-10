@@ -396,7 +396,7 @@ python main.py send --input data/final_contacts.xlsx --resume data/Alex_Los_Resu
 - текст, сохранённый в UI, лежит в `data/application_email.txt`; CLI без
   `--template` автоматически берёт именно его, а если файла ещё нет —
   `templates/application_email.txt`;
-- тема по умолчанию: `Work & Travel application — {restaurant}`;
+- тема по умолчанию: `Job application — {restaurant}` (нейтральная, без Work & Travel);
 - резюме прикрепляется к каждому письму;
 - заведения перебираются **от максимального потенциала чаевых к минимальному**;
 - адреса `Guessed (unverified)` по умолчанию **пропускаются**;

@@ -44,7 +44,7 @@ from .utils import clean_whitespace, unique
 log = logging.getLogger("email_parser.mailer")
 
 DEFAULT_TEMPLATE_PATH = PROJECT_ROOT / "templates" / "application_email.txt"
-DEFAULT_SUBJECT = "Work & Travel application — {restaurant}"
+DEFAULT_SUBJECT = "Job application — {restaurant}"
 DEFAULT_LOG_PATH = PROJECT_ROOT / "data" / "sent_log.json"
 DEFAULT_PREVIEW_PATH = PROJECT_ROOT / "data" / "email_preview.txt"
 DEFAULT_RESUME_PATH = PROJECT_ROOT / "data" / "resume.pdf"
@@ -432,7 +432,7 @@ def build_message(
         message["Bcc"] = settings.mail_bcc
     domain = from_email.rpartition("@")[2] if "@" in from_email else ""
     message["Message-ID"] = make_msgid(domain=domain or None)
-    message["X-Mailer"] = "email-parser Work & Travel mailer"
+    message["X-Mailer"] = "email-parser mailer"
 
     message.set_content(plain_body)
     message.add_alternative(body_to_html(body), subtype="html")
@@ -909,7 +909,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="email-parser send",
         description=(
-            "Send personalized Work & Travel application e-mails from the Excel report. "
+            "Send personalized job application e-mails from the Excel report. "
             "Without --send only a preview is written."
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,

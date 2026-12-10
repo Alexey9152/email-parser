@@ -55,7 +55,7 @@ def _base_config(report: str = "ui-test/final_contacts.xlsx") -> dict:
         "report": report,
         "letter": "Hello **Manager** at {restaurant},\n\n- **Server**\n- Cashier\n\n"
         "LinkedIn: linkedin.com/in/aleksey-los/",
-        "subject": "Work & Travel application — {restaurant}",
+        "subject": "Job application — {restaurant}",
         "from_email": "alex@example.com",
         "from_name": "Alex Los",
         "reply_to": "",
@@ -189,7 +189,7 @@ def test_send_requires_confirmation_and_calls_one_recipient(tmp_path, monkeypatc
         calls.append((row, kwargs))
         entry = {
             "restaurant": row.title,
-            "subject": "Work & Travel application — Coastal Salt",
+            "subject": "Job application — Coastal Salt",
             "sent_at": "2026-10-23T18:00:00",
             "status": "sent",
         }
@@ -320,8 +320,8 @@ def test_batch_send_is_confirmed_personalized_and_logged(tmp_path, monkeypatch):
     assert data["sent_today"] == 2
     assert [message["To"] for message in smtp.messages] == emails
     assert [message["Subject"] for message in smtp.messages] == [
-        "Work & Travel application — Coastal Salt",
-        "Work & Travel application — Blue Fin",
+        "Job application — Coastal Salt",
+        "Job application — Blue Fin",
     ]
     assert load_sent_log(sent_log_path(settings)).keys() >= set(emails)
 
@@ -422,7 +422,7 @@ def test_ignore_daily_limit_removes_the_cap(tmp_path, monkeypatch):
         captured.update(kwargs)
         entry = {
             "restaurant": row.title,
-            "subject": "Work & Travel application — Coastal Salt",
+            "subject": "Job application — Coastal Salt",
             "sent_at": "2026-12-10T18:00:00",
             "status": "sent",
         }
