@@ -8,8 +8,9 @@ in Chromium, optionally opens the contact page and re-extracts everything.
 from __future__ import annotations
 
 import logging
+import time
 from dataclasses import dataclass, field
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import urlsplit
 
 from .extractors import clean_facebook_url, emails_from_page, facebook_from_html
 from .utils import normalize_url, unique
@@ -109,7 +110,22 @@ class PlaywrightSiteRenderer:
             self._context = self._browser = self._pw = None
 
     # -- public ------------------------------------------------------------
-    def analyze(self, website: str, *, follow_contact: bool = True) -> RenderResult:
+    def analyze(
+        self,
+        website: str,
+        *,
+        follow_contact: bool = True,
+        budget_s: float = 90.0,
+    ) -> RenderResult:
+        """Render one website with a hard wall-clock budget.
+
+        Every Playwright call is bounded (locator reads wait at most 10 s,
+        navigation at most 30 s) and the whole site gets ``budget_s`` seconds
+        total, so a single pathological page can no longer stall a run for
+        hours — the worst case is roughly the budget, then the stage moves on.
+        """
+        started = time.monotonic()
+        deadline = started + max(30.0, float(budget_s or 90.0))
         start = normalize_url(website)
         result = RenderResult(url=start or website)
         if not start or not self._context:
@@ -121,20 +137,30 @@ class PlaywrightSiteRenderer:
             for marker in ("facebook.com", "fb.me", "fb.com")
         )
         page = self._context.new_page()
+        # Bound *every* locator/content/title call; the defaults (30 s per
+        # element) multiplied by hundreds of anchors are what made one site
+        # appear to render forever.
+        page.set_default_timeout(min(self.timeout_ms, 10_000))
+        page.set_default_navigation_timeout(self.timeout_ms)
         try:
-            result.emails = self._visit(page, start, result.pages)
+            result.emails = self._visit(page, start, result.pages, deadline)
             if is_facebook:
                 # The address is usually in "Intro / About" behind "See more".
                 result.facebook_url = start
                 result.emails = unique(
-                    result.emails + self._facebook_expand(page)
+                    result.emails + self._facebook_expand(page, deadline)
                 )
                 result.blocked = self._is_blocked(page)
-                if not result.blocked and not result.emails:
+                if (
+                    not result.blocked
+                    and not result.emails
+                    and time.monotonic() < deadline
+                ):
                     # Some pages keep the address on a separate contact-info
                     # subpage (e.g. /GrottoPizzaDE/directory_contact_info/).
                     result.emails = unique(
-                        result.emails + self._facebook_contact_probe(page, start, result)
+                        result.emails
+                        + self._facebook_contact_probe(page, start, result, deadline)
                     )
             else:
                 # Many small venues only expose their Facebook link in the DOM
@@ -142,9 +168,9 @@ class PlaywrightSiteRenderer:
                 result.facebook_url = self._facebook_from_page(page)
                 if not result.emails and follow_contact:
                     for link in self._contact_hrefs(page, limit=2):
-                        if len(result.pages) >= 3:
+                        if len(result.pages) >= 3 or time.monotonic() > deadline:
                             break
-                        emails = self._visit(page, link, result.pages)
+                        emails = self._visit(page, link, result.pages, deadline)
                         if not result.facebook_url:
                             result.facebook_url = self._facebook_from_page(page)
                         if emails:
@@ -157,10 +183,15 @@ class PlaywrightSiteRenderer:
         finally:
             page.close()
         result.emails = unique(result.emails)
+        elapsed = time.monotonic() - started
+        if elapsed > 20:
+            log.info("render %s took %.1fs (slow site)", start, elapsed)
         return result
 
     # -- internals ---------------------------------------------------------
-    def _visit(self, page, url: str, pages: list[str]) -> list[str]:
+    def _visit(
+        self, page, url: str, pages: list[str], deadline: float | None = None
+    ) -> list[str]:
         page.goto(url, wait_until="domcontentloaded", timeout=self.timeout_ms)
         try:
             page.wait_for_load_state("networkidle", timeout=8_000)
@@ -171,6 +202,8 @@ class PlaywrightSiteRenderer:
 
         emails: list[str] = []
         for frame in page.frames:
+            if deadline is not None and time.monotonic() > deadline:
+                break
             try:
                 found, _ = emails_from_page(frame.content())
                 emails.extend(found)
@@ -181,7 +214,7 @@ class PlaywrightSiteRenderer:
                 emails.extend(emails_from_page(page.content())[0])
             except Exception:
                 pass
-        if not emails:
+        if not emails and (deadline is None or time.monotonic() < deadline):
             emails.extend(self._click_reveal_buttons(page))
         return unique(emails)
 
@@ -202,26 +235,35 @@ class PlaywrightSiteRenderer:
         return ""
 
     def _contact_hrefs(self, page, limit: int = 2) -> list[str]:
-        hrefs: list[str] = []
+        """Contact-ish links, collected with ONE evaluation round trip.
+
+        Iterating ``locator.nth(i).get_attribute("href")`` waits for each
+        element separately (up to the default timeout each); on pages whose DOM
+        re-renders constantly (React feeds, cookie walls) those waits stack up
+        into hours.  ``eval_on_selector_all`` snapshots all hrefs in one call.
+        """
         try:
-            anchors = page.locator("a[href]")
-            for index in range(min(anchors.count(), 400)):
-                href = (anchors.nth(index).get_attribute("href") or "").strip()
-                if not href:
-                    continue
-                lowered = href.lower()
-                if any(hint in lowered for hint in CONTACT_HREF_HINTS):
-                    absolute = urljoin(page.url, href)
-                    if absolute.startswith("http") and absolute not in hrefs:
-                        hrefs.append(absolute)
-                if len(hrefs) >= limit:
-                    break
+            raw_hrefs = page.eval_on_selector_all(
+                "a[href]",
+                "els => els.map(el => el.href).filter(Boolean)",
+            )
         except Exception:
-            pass
+            return []
+        hrefs: list[str] = []
+        for href in raw_hrefs or []:
+            href = (href or "").strip()
+            if not href:
+                continue
+            lowered = href.lower()
+            if any(hint in lowered for hint in CONTACT_HREF_HINTS):
+                if href.startswith("http") and href not in hrefs:
+                    hrefs.append(href)
+            if len(hrefs) >= limit:
+                break
         return hrefs
 
     def _facebook_contact_probe(
-        self, page, start: str, result: RenderResult
+        self, page, start: str, result: RenderResult, deadline: float
     ) -> list[str]:
         """Try Facebook's dedicated contact-info subpages if the main page is empty."""
         found: list[str] = []
@@ -233,8 +275,10 @@ class PlaywrightSiteRenderer:
             for suffix in ("/directory_contact_info/", "/about"):
                 if start.rstrip("/").endswith(suffix.rstrip("/")):
                     continue
+                if time.monotonic() > deadline:
+                    break
                 try:
-                    emails = self._visit(page, base + suffix, result.pages)
+                    emails = self._visit(page, base + suffix, result.pages, deadline)
                 except Exception as exc:  # noqa: BLE001 - probe is best effort
                     log.debug("Facebook contact probe failed for %s: %s", start, exc)
                     continue
@@ -243,7 +287,7 @@ class PlaywrightSiteRenderer:
                     break
         return unique(found)
 
-    def _facebook_expand(self, page) -> list[str]:
+    def _facebook_expand(self, page, deadline: float) -> list[str]:
         """Open the "Intro / About" block and re-extract the page HTML."""
         found: list[str] = []
         try:
@@ -256,6 +300,8 @@ class PlaywrightSiteRenderer:
                 'span:has-text("See more")',
                 '[aria-label*="See more" i]',
             ):
+                if time.monotonic() > deadline:
+                    break
                 locator = page.locator(selector)
                 for index in range(min(2, locator.count())):
                     try:
@@ -277,6 +323,8 @@ class PlaywrightSiteRenderer:
                 'div[role="button"]:has-text("Contact info")',
                 'div[role="button"]:has-text("About")',
             ):
+                if time.monotonic() > deadline:
+                    break
                 locator = page.locator(selector)
                 if not locator.count():
                     continue

@@ -112,6 +112,10 @@ class PlaywrightMapsProvider(MapsProviderBase):
                 log.info("Google Maps: %d unique places to open", len(place_urls))
                 restaurants: list[Restaurant] = []
                 detail = context.new_page()
+                # Bound every read from a place card; the defaults (30 s per
+                # element) let one wedged card freeze the whole run.
+                detail.set_default_timeout(10_000)
+                detail.set_default_navigation_timeout(60_000)
                 for index, url in enumerate(place_urls, start=1):
                     try:
                         item = self._read_place(
@@ -268,10 +272,14 @@ class PlaywrightMapsProvider(MapsProviderBase):
     def _facebook(page, title: str) -> str:
         """Read a Facebook profile linked from a Google Maps place card."""
         try:
-            anchors = page.locator("a[href]")
-            for index in range(min(anchors.count(), 600)):
-                href = (anchors.nth(index).get_attribute("href") or "").strip()
-                lowered = href.lower()
+            # One evaluation instead of locator.nth(i).get_attribute() per
+            # anchor: per-element waits on a re-rendering card can hang for
+            # minutes.
+            hrefs = page.eval_on_selector_all(
+                "a[href]", "els => els.map(el => el.href).filter(Boolean)"
+            )
+            for href in hrefs or []:
+                lowered = str(href or "").lower()
                 if "facebook.com" in lowered or "fb.me" in lowered or "fb.com" in lowered:
                     found = clean_facebook_url(href)
                     if found:
