@@ -9,6 +9,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from pathlib import Path
+from queue import Empty, Queue
 from urllib.parse import urlsplit
 
 from .categories import build_queries
@@ -69,6 +70,14 @@ AGGREGATORS = (
     "seamless.com", "zomato.com", "menuism.com", "allmenus.com",
     "restaurantji.com", "mapquest.com", "yellowpages.com", "google.com",
 )
+
+# Browser-stage pacing.  A long queue of slow sites looks "stuck" in the UI
+# even when every page is merely slow, so each site gets a hard per-site
+# budget, the JS fallback runs in parallel Chromium workers and the progress
+# message always names the current site.
+JS_RENDER_BUDGET_S = 45.0
+JS_RENDER_WORKERS = 3
+FACEBOOK_RENDER_BUDGET_S = 45.0
 
 
 @dataclass(slots=True)
@@ -241,6 +250,124 @@ def _progress_update(progress: ProgressTracker | None, **values) -> None:
 
 def _count_found(results: list[ContactResult]) -> int:
     return sum(1 for row in results if row.primary_email)
+
+
+def _render_js_queue(
+    queue: list[int],
+    *,
+    results: list[ContactResult],
+    restaurants: list[Restaurant],
+    settings: Settings,
+    progress: ProgressTracker | None,
+    stats: RunStats,
+    site_blocked: set[int],
+) -> None:
+    """Render JS-heavy sites in parallel browser workers with live progress.
+
+    The queue is sharded across a few Chromium workers (one browser process
+    each); the main thread drains finished sites, applies the same
+    post-processing as before and names the current site in the progress
+    message, so the stage never *looks* frozen.  A stage-wide deadline keeps a
+    wedged browser from blocking the whole run.
+    """
+    from .playwright_site import PlaywrightSiteRenderer, RenderResult
+
+    if not queue:
+        return
+
+    total = len(queue)
+    workers = max(1, min(JS_RENDER_WORKERS, total))
+    shards = [queue[shift::workers] for shift in range(workers)]
+    result_queue: "Queue[tuple[int, object]]" = Queue()
+
+    def shard_worker(indices: list[int]) -> None:
+        pending = list(indices)
+        try:
+            with PlaywrightSiteRenderer(
+                headless=settings.headless,
+                storage_state=settings.facebook_storage_state,
+            ) as worker:
+                while pending:
+                    index = pending[0]
+                    try:
+                        rendered = worker.analyze(
+                            restaurants[index].website,
+                            budget_s=JS_RENDER_BUDGET_S,
+                        )
+                    except Exception as exc:  # noqa: BLE001 - one site must not kill the shard
+                        rendered = RenderResult(
+                            url=restaurants[index].website or "",
+                            error=str(exc)[:200],
+                        )
+                    pending.pop(0)
+                    result_queue.put((index, rendered))
+        except Exception as exc:  # noqa: BLE001 - the browser process died
+            log.warning("JS render worker stopped: %s", exc)
+            for index in pending:
+                result_queue.put(
+                    (
+                        index,
+                        RenderResult(
+                            url=restaurants[index].website or "",
+                            error="renderer stopped",
+                        ),
+                    )
+                )
+
+    done = 0
+    stage_deadline = time.monotonic() + (
+        (total + workers - 1) // workers
+    ) * (JS_RENDER_BUDGET_S + 20.0)
+    pool = ThreadPoolExecutor(max_workers=workers)
+    try:
+        futures = [pool.submit(shard_worker, shard) for shard in shards]
+        while True:
+            try:
+                index, rendered = result_queue.get(timeout=0.5)
+            except Empty:
+                if all(future.done() for future in futures) and result_queue.empty():
+                    break
+                if time.monotonic() > stage_deadline:
+                    log.warning(
+                        "JS render stage exceeded its time budget; moving on"
+                    )
+                    break
+                continue
+            done += 1
+            row = results[index]
+            if rendered.error:
+                stats.errors += 1
+                row.note = f"JS render error: {rendered.error}"[:200]
+            if rendered.emails:
+                js_emails = rendered.emails
+                if restaurants[index].chain:
+                    js_emails = filter_chain_emails(js_emails, restaurants[index].chain)
+                if js_emails:
+                    _add_emails(row, js_emails, SOURCE_SITE_JS)
+            if rendered.facebook_url and not row.facebook_url:
+                row.facebook_url = clean_facebook_url(rendered.facebook_url)
+                restaurants[index].facebook_url = row.facebook_url
+            if rendered.blocked and not row.emails:
+                row.note = "website blocks bots"
+                site_blocked.add(index)
+            host = (
+                urlsplit(restaurants[index].website or "").netloc
+                or (restaurants[index].title or "")[:40]
+            )
+            outcome = (
+                rendered.emails[0]
+                if rendered.emails
+                else (rendered.error or "нет e-mail")
+            )
+            log.info("[js %d/%d] %s -> %s", done, total, host, outcome)
+            _progress_update(
+                progress,
+                js_done=done,
+                message=f"Рендерим {done}/{total}: {host}",
+                emails_found=_count_found(results),
+            )
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
 
 
 def _add_emails(row: ContactResult, emails: list[str], source: str) -> list[str]:
@@ -594,68 +721,42 @@ def enrich_restaurants(
         from .playwright_site import PlaywrightSiteRenderer
 
         try:
-            with PlaywrightSiteRenderer(
-                headless=settings.headless,
-                profile_dir=settings.facebook_profile_dir,
-                storage_state=settings.facebook_storage_state,
-            ) as renderer:
-                if js_fallback:
-                    js_queue = [
-                        index
-                        for index, row in enumerate(results)
-                        if not row.emails and restaurants[index].website
-                    ]
-                    _progress_update(
-                        progress,
-                        stage="js",
-                        message="Рендерим сайты в Chromium",
-                        js_total=len(js_queue),
-                        js_done=0,
-                        emails_found=_count_found(results),
+            if js_fallback:
+                js_queue = [
+                    index
+                    for index, row in enumerate(results)
+                    if not row.emails and restaurants[index].website
+                ]
+                _progress_update(
+                    progress,
+                    stage="js",
+                    message="Рендерим сайты в Chromium",
+                    js_total=len(js_queue),
+                    js_done=0,
+                    emails_found=_count_found(results),
+                )
+                if js_queue:
+                    log.info(
+                        "JS render for %d venue(s) in %d browser worker(s)",
+                        len(js_queue),
+                        min(JS_RENDER_WORKERS, len(js_queue)),
                     )
-                    if js_queue:
-                        log.info("JS render for %d venue(s)", len(js_queue))
-                    for done, index in enumerate(js_queue, start=1):
-                        row = results[index]
-                        try:
-                            rendered = renderer.analyze(restaurants[index].website)
-                        except Exception as exc:  # noqa: BLE001 - one page must not abort the batch
-                            stats.errors += 1
-                            row.note = f"JS render error: {exc}"[:200]
-                            log.warning(
-                                "JS render failed for %s: %s",
-                                restaurants[index].website,
-                                exc,
-                            )
-                            _progress_update(
-                                progress,
-                                js_done=done,
-                                emails_found=_count_found(results),
-                            )
-                            continue
-                        if rendered.emails:
-                            js_emails = rendered.emails
-                            if restaurants[index].chain:
-                                js_emails = filter_chain_emails(
-                                    js_emails, restaurants[index].chain
-                                )
-                            if js_emails:
-                                _add_emails(row, js_emails, SOURCE_SITE_JS)
-                        if rendered.facebook_url and not row.facebook_url:
-                            row.facebook_url = clean_facebook_url(
-                                rendered.facebook_url
-                            )
-                            restaurants[index].facebook_url = row.facebook_url
-                        if rendered.blocked and not row.emails:
-                            row.note = "website blocks bots"
-                            site_blocked.add(index)
-                        _progress_update(
-                            progress,
-                            js_done=done,
-                            emails_found=_count_found(results),
-                        )
+                    _render_js_queue(
+                        js_queue,
+                        results=results,
+                        restaurants=restaurants,
+                        settings=settings,
+                        progress=progress,
+                        stats=stats,
+                        site_blocked=site_blocked,
+                    )
 
-                if facebook_browser:
+            if facebook_browser:
+                with PlaywrightSiteRenderer(
+                    headless=settings.headless,
+                    profile_dir=settings.facebook_profile_dir,
+                    storage_state=settings.facebook_storage_state,
+                ) as renderer:
                     # When Cloudflare blocks the site, the footer Facebook icon
                     # is unreachable.  Try the most likely profile slug from the
                     # website domain; the page is accepted only if its e-mail
@@ -717,16 +818,36 @@ def enrich_restaurants(
                         if not page_url:
                             continue
                         try:
-                            rendered = renderer.analyze(page_url, follow_contact=False)
-                            # Facebook often shows a login interstitial on the first
-                            # hit; give a useful page one retry before giving up.
-                            if (rendered.blocked or not rendered.emails) and _needs_better_email(row):
+                            page_started = time.monotonic()
+                            rendered = renderer.analyze(
+                                page_url,
+                                follow_contact=False,
+                                budget_s=FACEBOOK_RENDER_BUDGET_S,
+                            )
+                            # Facebook often shows a login interstitial on the
+                            # first hit; retry only then — a clean page without
+                            # a public address will not grow one on a reload.
+                            if rendered.blocked and _needs_better_email(row):
                                 time.sleep(1.5)
-                                retry = renderer.analyze(page_url, follow_contact=False)
-                                if retry.emails and len(retry.emails) >= len(rendered.emails):
+                                retry = renderer.analyze(
+                                    page_url,
+                                    follow_contact=False,
+                                    budget_s=FACEBOOK_RENDER_BUDGET_S,
+                                )
+                                if retry.emails:
                                     rendered = retry
-                                elif not rendered.emails:
-                                    rendered = retry
+                            log.info(
+                                "[fb %d/%d] %s -> %s (%.1fs)",
+                                done,
+                                len(fb_queue),
+                                (page_url or "")[:60],
+                                (
+                                    rendered.emails[0]
+                                    if rendered.emails
+                                    else ("заблокирована" if rendered.blocked else "нет e-mail")
+                                ),
+                                time.monotonic() - page_started,
+                            )
                             emails = filter_email_list(rendered.emails)
                             if emails and not _facebook_page_matches(
                                 page_url,
@@ -766,6 +887,7 @@ def enrich_restaurants(
                         _progress_update(
                             progress,
                             fb_done=done,
+                            message=f"Facebook {done}/{len(fb_queue)}: {(row.title or '')[:40]}",
                             emails_found=_count_found(results),
                         )
         except Exception as exc:  # noqa: BLE001 - playwright missing / browser crash
