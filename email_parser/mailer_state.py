@@ -116,9 +116,10 @@ def _report_candidates(settings: Settings) -> list[Path]:
     )
 
 
-# Reports with fewer unique addresses than this are hidden in the /send picker
-# behind the "показать все" toggle: they are usually test runs.
-MIN_REPORT_EMAILS = 5
+# Reports with fewer venues than this are hidden in the /send picker behind
+# the "показать все" toggle: only real city-wide reports stay in the default
+# view, small test runs do not clutter the choice.
+MIN_REPORT_VENUES = 50
 
 
 def list_reports(settings: Settings) -> list[dict[str, Any]]:
@@ -132,6 +133,7 @@ def list_reports(settings: Settings) -> list[dict[str, Any]]:
             queries = [str(query) for query in (meta.get("queries") or []) if query]
             city = _report_city(meta, queries, parent)
             emails = int(meta.get("emails") or 0)
+            venues = int(meta.get("venues") or 0)
             reports.append(
                 {
                     "path": label,
@@ -142,11 +144,11 @@ def list_reports(settings: Settings) -> list[dict[str, Any]]:
                     "size": path.stat().st_size,
                     "city": city,
                     "queries": queries[:12],
-                    "venues": int(meta.get("venues") or 0),
+                    "venues": venues,
                     "emails": emails,
                     "provider": str(meta.get("provider") or ""),
                     "generated": str(meta.get("generated") or ""),
-                    "important": emails >= MIN_REPORT_EMAILS,
+                    "important": venues >= MIN_REPORT_VENUES,
                 }
             )
         except OSError:

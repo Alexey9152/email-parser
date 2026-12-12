@@ -390,7 +390,7 @@ def test_big_report_gets_real_city_name_and_important_flag(tmp_path):
     _settings, app = _app(tmp_path)
     big_dir = tmp_path / "ocean-city"
     big_dir.mkdir()
-    rows = [_city_contact(f"Venue {i}", f"venue{i}@oc.example") for i in range(6)]
+    rows = [_city_contact(f"Venue {i}", f"venue{i}@oc.example") for i in range(60)]
     save_results_xlsx(
         big_dir / "final_contacts.xlsx",
         rows,
@@ -401,9 +401,29 @@ def test_big_report_gets_real_city_name_and_important_flag(tmp_path):
     reports = client.get("/api/send/reports").get_json()["reports"]
     big = next(report for report in reports if report["folder"] == "ocean-city")
     assert big["city"] == "Ocean City, MD"
-    assert big["venues"] == 6
-    assert big["emails"] == 6
+    assert big["venues"] == 60
+    assert big["emails"] == 60
     assert big["important"] is True
+
+
+def test_report_below_venue_threshold_is_not_important(tmp_path):
+    _settings, app = _app(tmp_path)
+    small_dir = tmp_path / "small-town"
+    small_dir.mkdir()
+    rows = [_city_contact(f"Venue {i}", f"venue{i}@small.example") for i in range(12)]
+    save_results_xlsx(
+        small_dir / "final_contacts.xlsx",
+        rows,
+        meta={"queries": ["restaurant"], "provider": "playwright"},
+    )
+    client = app.test_client()
+
+    reports = client.get("/api/send/reports").get_json()["reports"]
+    small = next(report for report in reports if report["folder"] == "small-town")
+    assert small["venues"] == 12
+    assert small["emails"] == 12
+    # Fewer than 50 venues: hidden from the default /send picker.
+    assert small["important"] is False
 
 
 def test_ignore_daily_limit_removes_the_cap(tmp_path, monkeypatch):

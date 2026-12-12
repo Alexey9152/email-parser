@@ -1113,9 +1113,9 @@
         <div class="r-chips">${reportChips(report)}</div>
       </button>`).join('');
     const toggle = hiddenCount > 0
-      ? `<button type="button" class="report-toggle" id="show-all-reports">Показать все отчёты (${hiddenCount} мелких)</button>`
+      ? `<button type="button" class="report-toggle" id="show-all-reports">Показать все отчёты (${hiddenCount} мелких — меньше 50 заведений)</button>`
       : (state.showAllReports
-        ? `<button type="button" class="report-toggle" id="show-all-reports">Только крупные города</button>`
+        ? `<button type="button" class="report-toggle" id="show-all-reports">Только крупные города (от 50 заведений)</button>`
         : '');
     els.reportGrid.innerHTML = rows + toggle;
   }
