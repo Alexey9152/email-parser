@@ -123,7 +123,13 @@ MIN_REPORT_VENUES = 50
 
 
 def list_reports(settings: Settings) -> list[dict[str, Any]]:
-    reports: list[dict[str, Any]] = []
+    """One card per city: runs of the same city are grouped into one entry.
+
+    ``path`` is the picker value (``city:<name>``); ``paths`` holds the real
+    files behind it, ``best_path`` the richest run.  Venue/e-mail counters are
+    summed across the runs — the merged view dedupes when it is loaded.
+    """
+    runs: list[dict[str, Any]] = []
     for path in _report_candidates(settings):
         try:
             modified = datetime.fromtimestamp(path.stat().st_mtime)
@@ -131,28 +137,61 @@ def list_reports(settings: Settings) -> list[dict[str, Any]]:
             parent = path.parent.name
             meta = _cached_report_meta(path)
             queries = [str(query) for query in (meta.get("queries") or []) if query]
-            city = _report_city(meta, queries, parent)
-            emails = int(meta.get("emails") or 0)
-            venues = int(meta.get("venues") or 0)
-            reports.append(
+            runs.append(
                 {
+                    "city": _report_city(meta, queries, parent),
                     "path": label,
                     "label": label,
                     "folder": parent,
                     "name": path.name,
                     "modified": modified.strftime("%Y-%m-%d %H:%M"),
                     "size": path.stat().st_size,
-                    "city": city,
                     "queries": queries[:12],
-                    "venues": venues,
-                    "emails": emails,
+                    "venues": int(meta.get("venues") or 0),
+                    "emails": int(meta.get("emails") or 0),
                     "provider": str(meta.get("provider") or ""),
                     "generated": str(meta.get("generated") or ""),
-                    "important": venues >= MIN_REPORT_VENUES,
                 }
             )
         except OSError:
             continue
+
+    cities: dict[str, dict[str, Any]] = {}
+    order: list[str] = []
+    for run in runs:
+        key = " ".join(str(run["city"]).lower().split())
+        entry = cities.get(key)
+        if entry is None:
+            entry = {
+                **run,
+                "path": f"city:{run['city']}",
+                "best_path": run["path"],
+                "paths": [run["path"]],
+                "reports_count": 1,
+                "_venues_total": run["venues"],
+                "_emails_total": run["emails"],
+            }
+            cities[key] = entry
+            order.append(key)
+            continue
+        entry["paths"].append(run["path"])
+        entry["reports_count"] += 1
+        entry["_venues_total"] += run["venues"]
+        entry["_emails_total"] += run["emails"]
+        if (run["emails"], run["venues"]) > (entry["emails"], entry["venues"]):
+            entry["best_path"] = run["path"]
+            entry["folder"] = run["folder"]
+            entry["size"] = run["size"]
+            entry["provider"] = run["provider"]
+            entry["generated"] = run["generated"]
+
+    reports: list[dict[str, Any]] = []
+    for key in order:
+        entry = cities[key]
+        entry["venues"] = entry.pop("_venues_total")
+        entry["emails"] = entry.pop("_emails_total")
+        entry["important"] = entry["venues"] >= MIN_REPORT_VENUES
+        reports.append(entry)
     return reports
 
 

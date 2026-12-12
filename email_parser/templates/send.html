@@ -1058,6 +1058,9 @@
     const chips = [];
     if (report.emails) chips.push(`<span>✉ ${esc(report.emails)} почт</span>`);
     if (report.venues) chips.push(`<span class="dim">${esc(report.venues)} заведений</span>`);
+    if (report.reports_count > 1) {
+      chips.push(`<span class="dim">объединено ${esc(report.reports_count)} отчёта</span>`);
+    }
     if (report.provider) chips.push(`<span class="dim">${esc(report.provider)}</span>`);
     chips.push(`<span class="dim">${esc(report.modified)}</span>`);
     return chips.join('');
@@ -1078,7 +1081,7 @@
     }
     els.reportCard.hidden = false;
     els.reportCity.textContent = reportLabel(report);
-    els.reportPathEl.textContent = report.path;
+    els.reportPathEl.textContent = report.best_path || report.path;
     els.reportChips.innerHTML = reportChips(report);
   }
 
@@ -1109,7 +1112,7 @@
       <button type="button" class="report-item${report.path === state.reportPath ? ' selected' : ''}"
               data-path="${esc(report.path)}">
         <div class="r-city">📍 ${esc(reportLabel(report))}</div>
-        <div class="r-path">${esc(report.path)}</div>
+        <div class="r-path">${esc(report.best_path || report.path)}</div>
         <div class="r-chips">${reportChips(report)}</div>
       </button>`).join('');
     const toggle = hiddenCount > 0

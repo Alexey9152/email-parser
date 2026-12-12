@@ -426,6 +426,61 @@ def test_report_below_venue_threshold_is_not_important(tmp_path):
     assert small["important"] is False
 
 
+def _oc_row(title: str, email: str, number: int) -> ContactResult:
+    return ContactResult(
+        title=title,
+        emails=[email],
+        email_sources={email: SOURCE_FB_PAGE},
+        status=STATUS_FB,
+        address=f"{number} {title.split()[-1]} St, Ocean City, MD 21842, United States",
+    )
+
+
+def test_same_city_runs_merge_into_one_card_and_one_recipient_list(tmp_path):
+    _settings, app = _app(tmp_path)
+    run_one = tmp_path / "oc-october"
+    run_one.mkdir()
+    run_two = tmp_path / "oc-december"
+    run_two.mkdir()
+
+    shared = _oc_row("Venue A", "a@oc.example", 1)
+    fillers = [_oc_row(f"Filler {i}", f"f{i}@oc.example", 100 + i) for i in range(49)]
+    save_results_xlsx(run_one / "final_contacts.xlsx", [shared] + fillers)
+    save_results_xlsx(
+        run_two / "final_contacts.xlsx",
+        [shared, _oc_row("Venue B", "b@oc.example", 2)],
+    )
+    client = app.test_client()
+
+    reports = client.get("/api/send/reports").get_json()["reports"]
+    oc_cards = [report for report in reports if report["city"] == "Ocean City, MD"]
+    assert len(oc_cards) == 1
+    card = oc_cards[0]
+    assert card["path"] == "city:Ocean City, MD"
+    assert card["reports_count"] == 2
+    assert card["venues"] == 52
+    assert card["emails"] == 52
+    assert card["important"] is True
+    assert card["best_path"].endswith("oc-october/final_contacts.xlsx")
+
+    listing = client.get(
+        "/api/send/recipients",
+        query_string={"report": "city:Ocean City, MD"},
+    ).get_json()
+    titles = [item["title"] for item in listing["recipients"]]
+    assert titles.count("Venue A") == 1
+    assert "Venue B" in titles
+    assert listing["stats"]["total"] == 51
+
+    # The preview also resolves recipients through the merged city view.
+    preview = client.post(
+        "/api/send/preview",
+        json={**_base_config(), "report": "city:Ocean City, MD", "email": "b@oc.example"},
+    )
+    assert preview.status_code == 200, preview.get_json()
+    assert preview.get_json()["recipient"]["title"] == "Venue B"
+
+
 def test_ignore_daily_limit_removes_the_cap(tmp_path, monkeypatch):
     settings, app = _app(tmp_path)
     client = app.test_client()

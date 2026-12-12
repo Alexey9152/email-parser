@@ -19,7 +19,10 @@ from .models import (
     SOURCE_SITE,
     SOURCE_SITE_JS,
     SOURCE_STATUS,
+    STATUS_CHAIN,
+    STATUS_GUESS,
     STATUS_NOT_FOUND,
+    STATUS_SITE,
     ContactResult,
     Restaurant,
 )
@@ -581,6 +584,100 @@ def load_contacts(path: str | Path) -> list[ContactResult]:
     if suffix == ".json":
         return load_results_json(path)
     raise ValueError(f"unsupported report format: {path.suffix} (use .xlsx or .json)")
+
+
+def _venue_merge_key(row: ContactResult) -> str:
+    title = " ".join((row.title or "").lower().split())
+    digits = "".join(ch for ch in (row.address or "") if ch.isdigit())
+    return f"{title}|{digits}"
+
+
+def _merge_contact_rows(base: ContactResult, other: ContactResult) -> ContactResult:
+    """Fold *other* into *base*; the row with the found address wins."""
+    if not base.emails and other.emails:
+        base, other = other, base
+
+    base.emails = unique(list(base.emails) + list(other.emails))
+    sources = dict(other.email_sources)
+    sources.update(base.email_sources)
+    keep = set(base.emails)
+    base.email_sources = {
+        email: source for email, source in sources.items() if email in keep
+    }
+    base.sources = unique(list(base.sources) + list(other.sources))
+    if not base.primary_email_override and other.primary_email_override in keep:
+        base.primary_email_override = other.primary_email_override
+
+    for field in (
+        "website", "facebook_url", "phone", "address", "google_maps_url",
+        "category", "chain", "note", "source_query", "price",
+    ):
+        if not getattr(base, field) and getattr(other, field):
+            setattr(base, field, getattr(other, field))
+    if (other.reviews or 0) > (base.reviews or 0):
+        base.rating = other.rating
+        base.reviews = other.reviews
+    if base.latitude is None and other.latitude is not None:
+        base.latitude = other.latitude
+        base.longitude = other.longitude
+    if not base.place_id and other.place_id:
+        base.place_id = other.place_id
+
+    primary = base.primary_email
+    if primary:
+        source = base.email_sources.get(primary, "")
+        if source == SOURCE_GUESS:
+            base.status = STATUS_GUESS
+        else:
+            base.status = SOURCE_STATUS.get(source, base.status or STATUS_SITE)
+    elif base.chain:
+        base.status = STATUS_CHAIN
+    elif not base.status:
+        base.status = STATUS_NOT_FOUND
+
+    base.refresh_tip_potential()
+    return base
+
+
+def merge_contacts(groups: Iterable[list[ContactResult]]) -> list[ContactResult]:
+    """Union several reports (usually runs of the same city) into one list.
+
+    A venue is matched by its primary address when one is known and by the
+    normalized ``title + street number`` otherwise, so the same restaurant from
+    different runs does not appear twice.  The merged row keeps every unique
+    address with its earliest source, fills empty fields from the other runs,
+    re-derives the status from the winning address and refreshes the tip score.
+    """
+    merged: list[ContactResult] = []
+    by_email: dict[str, int] = {}
+    by_venue: dict[str, int] = {}
+    anonymous = 0
+
+    for group in groups:
+        for row in group:
+            email = (row.primary_email or "").strip().lower()
+            if (row.title or "").strip() or any(
+                ch.isdigit() for ch in (row.address or "")
+            ):
+                venue_key = _venue_merge_key(row)
+            else:
+                venue_key = f"row:{anonymous}"
+                anonymous += 1
+            if email:
+                index = by_email.get(email)
+                if index is None:
+                    index = by_venue.get(venue_key)
+            else:
+                index = by_venue.get(venue_key)
+            if index is None:
+                index = len(merged)
+                merged.append(row)
+            else:
+                merged[index] = _merge_contact_rows(merged[index], row)
+            if email:
+                by_email.setdefault(email, index)
+            by_venue.setdefault(venue_key, index)
+    return merged
 
 
 def load_report_meta(path: str | Path) -> dict[str, Any]:

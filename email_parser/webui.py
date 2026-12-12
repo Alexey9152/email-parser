@@ -21,7 +21,7 @@ from flask import Flask, jsonify, render_template, request, send_from_directory
 
 from .categories import CATEGORY_GROUPS, FOOD_CATEGORIES
 from .config import NO_DAILY_LIMIT, Settings
-from .exporter import STATUS_LABELS, load_contacts
+from .exporter import STATUS_LABELS, load_contacts, merge_contacts
 from .mailer import (
     DEFAULT_SUBJECT,
     DEFAULT_TEMPLATE,
@@ -324,7 +324,52 @@ def _resolve_report(settings: Settings, state: dict[str, Any], raw: str) -> Path
         raise FileNotFoundError(
             "Сначала выберите Excel-отчёт. Его создаёт поиск заведений."
         )
+    if value.lower().startswith(CITY_REPORT_PREFIX):
+        paths = _city_report_paths(settings, value[len(CITY_REPORT_PREFIX):])
+        if not paths:
+            raise FileNotFoundError(
+                "Нет отчётов для города "
+                f"«{value[len(CITY_REPORT_PREFIX):].strip()}»."
+            )
+        return paths[0]
     return resolve_file(settings, value, suffixes=REPORT_SUFFIXES)
+
+
+CITY_REPORT_PREFIX = "city:"
+
+
+def _city_report_paths(settings: Settings, city: str) -> list[Path]:
+    """Real report files behind a ``city:<name>`` picker value, newest first."""
+    target = " ".join((city or "").lower().split())
+    if not target:
+        return []
+    paths: list[Path] = []
+    for report in list_reports(settings):
+        label = " ".join(str(report.get("city") or "").lower().split())
+        if label != target:
+            continue
+        for raw in report.get("paths") or []:
+            try:
+                paths.append(resolve_file(settings, raw, suffixes=REPORT_SUFFIXES))
+            except (FileNotFoundError, ValueError):
+                continue
+    return paths
+
+
+def _load_report_rows(
+    settings: Settings, state: dict[str, Any], raw: str = ""
+) -> tuple[list[ContactResult], str]:
+    """Picker value -> venue rows.  ``city:<name>`` merges all runs of a city."""
+    value = str(raw or state.get("report") or "").strip()
+    if value.lower().startswith(CITY_REPORT_PREFIX):
+        city = value[len(CITY_REPORT_PREFIX):].strip()
+        paths = _city_report_paths(settings, city)
+        if not paths:
+            raise FileNotFoundError(f"Нет отчётов для города «{city}».")
+        groups = [load_contacts(path) for path in paths]
+        return merge_contacts(groups), city
+    path = _resolve_report(settings, state, value)
+    return load_contacts(path), display_path(path, settings)
 
 
 def _resume_for_state(settings: Settings, state: dict[str, Any]) -> Path | None:
@@ -401,12 +446,12 @@ def _find_recipient(results: list[ContactResult], email: str) -> ContactResult:
 def _report_payload(
     settings: Settings,
     state: dict[str, Any],
-    report_path: Path,
+    raw: str,
     *,
     min_tip_potential: int = 0,
     tips_only: bool = False,
 ) -> dict[str, Any]:
-    results = load_contacts(report_path)
+    results, label = _load_report_rows(settings, state, raw)
     sent = load_sent_log(sent_log_path(settings))
     # Old reports can still contain map spam such as "LOCATION!Getaway" —
     # never offer those as letter recipients.
@@ -437,8 +482,8 @@ def _report_payload(
     )
     rows = [_recipient_payload(row, sent) for row in filtered]
     return {
-        "report": display_path(report_path, settings),
-        "report_label": display_path(report_path, settings),
+        "report": label,
+        "report_label": label,
         "total": len(results),
         "with_email": sum(1 for row in results if row.primary_email),
         "eligible": sum(1 for item in rows if item["eligible"]),
@@ -647,11 +692,10 @@ def create_app(settings: Settings | None = None) -> Flask:
             "1", "true", "yes", "on",
         }
         try:
-            report_path = _resolve_report(settings, state_data, raw)
             data = _report_payload(
                 settings,
                 state_data,
-                report_path,
+                raw,
                 min_tip_potential=min_tip,
                 tips_only=tips_only,
             )
@@ -665,8 +709,7 @@ def create_app(settings: Settings | None = None) -> Flask:
         email = str(payload.get("email") or "")
         state_data, mail_settings, _config = _mail_context(payload, settings)
         try:
-            report_path = _resolve_report(settings, state_data, "")
-            results = load_contacts(report_path)
+            results, _label = _load_report_rows(settings, state_data, "")
             row = _find_recipient(results, email)
             resume = _resume_for_state(settings, state_data)
         except (OSError, ValueError, RuntimeError, FileNotFoundError) as exc:
@@ -757,8 +800,7 @@ def create_app(settings: Settings | None = None) -> Flask:
 
         with send_lock:
             try:
-                report_path = _resolve_report(settings, state_data, "")
-                results = load_contacts(report_path)
+                results, _label = _load_report_rows(settings, state_data, "")
                 row = _find_recipient(results, email)
                 resume = _resume_for_state(settings, state_data)
                 result = send_one(
@@ -853,8 +895,7 @@ def create_app(settings: Settings | None = None) -> Flask:
                     409,
                 )
             try:
-                report_path = _resolve_report(settings, state_data, "")
-                results = load_contacts(report_path)
+                results, _label = _load_report_rows(settings, state_data, "")
                 rows: list[ContactResult] = []
                 for email in emails:
                     rows.append(_find_recipient(results, email))

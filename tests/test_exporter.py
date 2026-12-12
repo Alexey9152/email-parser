@@ -4,8 +4,14 @@ from __future__ import annotations
 
 from openpyxl import load_workbook
 
-from email_parser.exporter import load_results_xlsx, save_results_xlsx
+from email_parser.exporter import (
+    load_results_xlsx,
+    merge_contacts,
+    save_results_xlsx,
+)
 from email_parser.models import (
+    SOURCE_FB_PAGE,
+    SOURCE_SITE,
     STATUS_CHAIN,
     STATUS_FB,
     STATUS_GUESS,
@@ -131,3 +137,98 @@ def test_csv_contains_new_columns(tmp_path):
     header = path.read_text(encoding="utf-8-sig").splitlines()[0]
     for column in ("Category", "Rating", "Facebook", "Latitude", "Query"):
         assert column in header
+
+
+def test_merge_contacts_unions_same_city_runs():
+    first = [
+        ContactResult(
+            title="Coastal Salt",
+            website="https://coastalsaltoc.com",
+            emails=["info@coastalsaltoc.com"],
+            email_sources={"info@coastalsaltoc.com": SOURCE_SITE},
+            status=STATUS_SITE,
+            address="1601 Atlantic Ave",
+            rating=4.2,
+            reviews=100,
+        ),
+        ContactResult(
+            title="Kiosk",
+            status=STATUS_NOT_FOUND,
+            address="5 Boardwalk",
+        ),
+    ]
+    second = [
+        ContactResult(
+            title="Coastal Salt",
+            emails=["manager@coastalsaltoc.com", "info@coastalsaltoc.com"],
+            email_sources={
+                "manager@coastalsaltoc.com": SOURCE_FB_PAGE,
+                "info@coastalsaltoc.com": SOURCE_SITE,
+            },
+            status=STATUS_FB,
+            address="1601 Atlantic Ave",
+            phone="(410) 555-0100",
+            rating=4.6,
+            reviews=900,
+        ),
+        ContactResult(
+            title="Kiosk",
+            emails=["hello@kiosk.example"],
+            email_sources={"hello@kiosk.example": SOURCE_SITE},
+            status=STATUS_SITE,
+            address="5 Boardwalk",
+        ),
+    ]
+
+    merged = merge_contacts([first, second])
+
+    titles = [row.title for row in merged]
+    assert titles == ["Coastal Salt", "Kiosk"]
+
+    coastal = merged[0]
+    assert set(coastal.emails) == {"info@coastalsaltoc.com", "manager@coastalsaltoc.com"}
+    assert coastal.email_sources["manager@coastalsaltoc.com"] == SOURCE_FB_PAGE
+    assert coastal.phone == "(410) 555-0100"
+    assert coastal.reviews == 900
+    assert coastal.rating == 4.6
+    # The Facebook address outranks the generic info@ after the merge.
+    assert coastal.primary_email == "manager@coastalsaltoc.com"
+    assert coastal.status == STATUS_FB
+
+    kiosk = merged[1]
+    assert kiosk.primary_email == "hello@kiosk.example"
+    assert kiosk.status == STATUS_SITE
+
+
+def test_merge_contacts_keeps_unrelated_venues_apart():
+    rows = [
+        ContactResult(
+            title="Pizza One",
+            emails=["a@one.example"],
+            email_sources={"a@one.example": SOURCE_SITE},
+            status=STATUS_SITE,
+            address="1 Ocean Ave",
+        ),
+        ContactResult(
+            title="Pizza One",
+            emails=["b@two.example"],
+            email_sources={"b@two.example": SOURCE_SITE},
+            status=STATUS_SITE,
+            address="99 Other St",
+        ),
+        ContactResult(
+            title="Pizza One",
+            emails=["a@one.example"],
+            email_sources={"a@one.example": SOURCE_SITE},
+            status=STATUS_SITE,
+            address="1 Ocean Ave",
+        ),
+    ]
+
+    merged = merge_contacts([rows[:2], [rows[2]]])
+
+    # Same address -> one row; a different address with a different mailbox
+    # stays a separate venue.
+    assert len(merged) == 2
+    by_primary = {row.primary_email: row for row in merged}
+    assert set(by_primary) == {"a@one.example", "b@two.example"}
